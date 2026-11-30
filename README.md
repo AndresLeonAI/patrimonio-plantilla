@@ -8,12 +8,13 @@ Aplicación web privada (también instalable en PC y móvil) para llevar **todo 
 
 | Pantalla | Contenido |
 |---|---|
-| Resumen | Patrimonio total en COP/USD, capital invertido, ganancia o pérdida, variación del día, evolución, distribución, acciones en vivo, dónde está tu dinero, próximos vencimientos y recompensas esperadas |
-| Activos | Acciones y fondos (cantidad, precio de compra, valor, rentabilidad, historial de precios), bóvedas o depósitos a plazo (tasa E.A., plazo, vencimiento, recompensa esperada), efectivo y saldos |
+| Resumen | Patrimonio neto en COP/USD, capital invertido, ganancia o pérdida, variación del día, evolución, **liquidez (líquido vs. no líquido)**, distribución, acciones en vivo, dónde está tu dinero, próximos vencimientos y recompensas esperadas |
+| Activos | Acciones y ETF con precio en vivo, **fondos, bonos/TES, inmuebles y otros activos** con valoración manual y fecha, bóvedas o CDT (tasa E.A., plazo, vencimiento, recompensa esperada), efectivo y saldos, y **deudas** (hipotecas, préstamos) que restan del patrimonio |
 | Movimientos | Ingresos, retiros, rendimientos, traslados, compras y ventas; anular con motivo; historial de cambios completo |
 
 - **Dólar en vivo + TRM oficial** de Colombia; el costo histórico en pesos usa la TRM de cada compra y nunca cambia con la de hoy.
 - **Exactitud:** aritmética decimal exacta. Nada se inventa: lo que no sabes queda «pendiente».
+- **Costo en pesos opcional:** si tus ingresos son en dólares, apaga «Costo en pesos (TRM de compra)» en el menú de cuenta y la app deja de pedirte la TRM de cada compra.
 - **Instalable** como app en el computador y el celular; se actualiza sola al abrirla.
 
 ## Empezar

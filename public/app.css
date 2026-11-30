@@ -335,3 +335,11 @@ select.inp option, select.inp optgroup { background: var(--glass-solid); color: 
   .tr.vlt .rw { order: 99; grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; }
   .tr.vlt .rw::before { content: 'Recompensa esperada'; color: var(--muted); font-size: 12.5px; }
 }
+
+/* Liquidez, deudas */
+.liqbar { height: 12px; border-radius: 99px; background: color-mix(in srgb, var(--warn) 32%, transparent); overflow: hidden; margin: 6px 0 18px; }
+.liqbar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--c2), var(--pos)); }
+.lqs { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 24px; }
+.lq { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; border-top: 1px solid var(--hair); padding-top: 12px; }
+.lq b { display: block; font-weight: 500; } .lq small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; max-width: 28ch; }
+.lq .num { font-size: 18px; font-weight: 500; white-space: nowrap; }

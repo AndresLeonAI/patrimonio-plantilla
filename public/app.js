@@ -28,7 +28,13 @@ const units = (a) => {
   return a.currency === 'COP' ? `$ ${N0.format(n)}` : `${N6.format(n)} ${a.currency}`;
 };
 const assetById = (id) => [...S.data.assets, ...S.data.excluded].find((a) => a.id === id);
-const holdings = () => S.data.assets.filter((a) => a.kind === 'holding');
+const subOf = (a) => a.subtype || 'stock';
+const holdings = () => S.data.assets.filter((a) => a.kind === 'holding' && subOf(a) === 'stock');   // acciones con precio de mercado
+const priced = () => S.data.assets.filter((a) => a.kind === 'holding');                              // todo lo que tiene precio (acciones, fondos, bonos, inmuebles…)
+const othersOf = (sub) => S.data.assets.filter((a) => a.kind === 'holding' && subOf(a) === sub);
+const debtsList = () => S.data.assets.filter((a) => a.kind === 'debt');
+const copOn = () => S.data.settings?.cop_cost !== false;   // costo histórico en pesos con la TRM de compra (se apaga si los ingresos son en dólares)
+const natf = (a, v, plus) => (a.currency === 'COP' ? cop(Number(v), plus) : usd(Number(v), plus));   // formato en la moneda propia del activo
 const sumUsd = (list, k = 'value_usd') => list.reduce((a, x) => a + (x[k] != null ? Number(x[k]) : 0), 0);
 const dialogOpen = () => $('#modal').open || $('#drawer').open;
 
@@ -165,7 +171,7 @@ function sourcesPopover() {
 }
 function accountMenu() {
   const inst = window.PWA && !window.PWA.standalone() ? `<button data-act="install" role="menuitem">${ICON.plus}Instalar la app (PC y móvil)</button>` : '';
-  return `<div class="who"><b>Propietario</b><small>${esc(S.auth.email || '')}</small></div>${inst}<button data-act="pwd" role="menuitem">${ICON.key}Cambiar contraseña</button><button class="dng" data-act="logout" role="menuitem">${ICON.logout}Cerrar sesión</button>`;
+  return `<div class="who"><b>Propietario</b><small>${esc(S.auth.email || '')}</small></div>${inst}<button data-act="copcost" role="menuitem">${ICON.key}Costo en pesos (TRM de compra): ${copOn() ? 'activado' : 'desactivado'}</button><button data-act="pwd" role="menuitem">${ICON.key}Cambiar contraseña</button><button class="dng" data-act="logout" role="menuitem">${ICON.logout}Cerrar sesión</button>`;
 }
 
 // ---------- historial de precios (Yahoo vía /api/history) ----------
@@ -207,6 +213,15 @@ function emptyWelcome() {
     <p class="muted" style="max-width:560px;line-height:1.6">Aún no hay nada registrado. Empieza por crear tus activos (efectivo, bóvedas, acciones, fondos, bonos o inmuebles) con su saldo inicial; después registra cada compra, venta o ingreso y la app calcula tu patrimonio, tus ganancias y lo actualiza con precios y dólar en vivo.</p>
     <div class="acts" style="margin-top:22px"><button class="btn primary" data-act="new-asset">${ICON.plus}Agregar mi primer activo</button><button class="btn" data-tab="movimientos">Ver movimientos</button></div></section>`;
 }
+function liquidityCard() {
+  const t = S.data.totals, liq = Number(t.liquid_usd), ill = Number(t.illiquid_usd), debt = Number(t.debts_usd);
+  if (!ill && !debt) return '';
+  const pct = t.liquid_pct == null ? 0 : Number(t.liquid_pct) * 100;
+  const row = (label, sub, v, cls = '') => `<div class="lq"><div><b>${label}</b><small>${sub}</small></div><div class="num ${cls}">${v}</div></div>`;
+  return `<section class="card reveal span-12" id="liquidez"><h2>Liquidez <span class="aside">${pct.toFixed(0)} % de tus activos es líquido</span></h2>
+    <div class="liqbar" role="img" aria-label="Líquido ${pct.toFixed(0)} por ciento"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <div class="lqs">${row('Líquido', 'Efectivo, bóvedas, acciones, fondos y bonos', money(liq))}${row('No líquido', 'Inmuebles y activos que marcaste como no líquidos', money(ill))}${debt ? row('Deudas', 'Lo que debes (resta del patrimonio)', '−' + money(debt), 'neg') : ''}${row(debt ? 'Patrimonio neto' : 'Patrimonio total', 'Activos menos deudas', money(Number(t.value_usd)), 'pos')}</div></section>`;
+}
 function pageResumen() {
   if (!S.data.assets.length) return emptyWelcome();
   const d = S.data, t = d.totals, fx = d.fx.usd_cop;
@@ -224,7 +239,7 @@ function pageResumen() {
   const total = amt(valueU);
   return `
   <section class="card hero reveal" aria-label="Patrimonio total">
-    <div class="hero-head"><span class="eyebrow">Patrimonio total</span>
+    <div class="hero-head"><span class="eyebrow">${t.has_debts ? 'Patrimonio neto' : 'Patrimonio total'}</span>
       <div class="chips" id="chartRange">${span >= 10 ? ['7', '30', 'todo'].map((r) => `<button class="chip sm" data-range="${r}" aria-pressed="${S.range === r}">${r === 'todo' ? 'Todo' : r + ' d'}</button>`).join('') : ''}</div></div>
     <div class="amount"><span class="sym">${S.cur === 'COP' ? '$' : 'US$'}</span><span class="big num" id="heroNum" data-count="hero.${S.cur}" data-v="${total}" data-fmt="${S.cur === 'COP' ? 'cop' : 'usd'}" data-noflash="1">${S.cur === 'COP' ? N0.format(Math.round(total)) : N2.format(total)}</span><span class="unit">${S.cur}</span></div>
     <div class="cap" id="heroCap" data-base="${esc(capHtml)}">${capHtml}</div>
@@ -240,6 +255,7 @@ function pageResumen() {
     </div>
   </section>
   <div class="grid">
+    ${liquidityCard()}
     <section class="card reveal span-5"><h2>Distribución</h2>${distribution()}</section>
     <section class="card reveal span-7"><h2>Acciones en el mercado <span class="aside">${hasLive ? 'En vivo' : ''}</span></h2>${marketList()}</section>
     <section class="card reveal span-6"><h2>Dónde está tu dinero</h2>${platformList()}</section>
@@ -284,7 +300,7 @@ function postResumen(mode) {
 function distribution() {
   const a = S.data.allocation;
   if (!a.length) return '<p class="empty">Aún no hay activos con valor.</p>';
-  const rows = a.map((g, i) => `<div class="row" data-key="${esc(g.key)}"><i class="sw" style="background:${COLORS[i % COLORS.length]}"></i><div class="t">${esc(g.label)}<small>${g.kind === 'vault' ? g.count + ' bóvedas' : g.kind === 'cash' ? 'Disponible' : 'Acciones'}</small></div><div class="a num">${money(Number(g.value_usd))}<small>${pctf(Number(g.pct), false)}</small></div></div>`).join('');
+  const rows = a.map((g, i) => `<div class="row" data-key="${esc(g.key)}"><i class="sw" style="background:${COLORS[i % COLORS.length]}"></i><div class="t">${esc(g.label)}<small>${String(g.key).startsWith('sub:') ? g.count + (g.count === 1 ? ' activo' : ' activos') : g.kind === 'vault' ? g.count + (g.count === 1 ? ' bóveda' : ' bóvedas') : g.kind === 'cash' ? 'Disponible' : 'Acciones'}</small></div><div class="a num">${money(Number(g.value_usd))}<small>${pctf(Number(g.pct), false)}</small></div></div>`).join('');
   return `<div class="dist"><div class="donut" id="donut"></div><div class="rows">${rows}</div></div>`;
 }
 function platformList() {
@@ -352,10 +368,30 @@ function holdCard(a) {
       <div class="fact"><div class="k">Participaciones</div><div class="v num">${N9.format(Number(a.units))}</div></div>
       <div class="fact"><div class="k">Precio actual</div><div class="v num">${a.price != null ? usd(Number(a.price)) : '—'}${day != null ? `<small class="${gcls(day)}">hoy ${pctf(day)}</small>` : ''}</div></div>
       <div class="fact"><div class="k">Precio de compra (prom.)</div><div class="v num">${a.avg_cost != null ? usd(Number(a.avg_cost)) : '—'}<small>costo ÷ participaciones</small></div></div>
-      <div class="fact"><div class="k">Inversión inicial</div><div class="v num">${usd(Number(a.cost_native))}<small>${copCost ? '= ' + cop(Number(a.cost_cop_hist)) + ' (TRM de compra)' : 'TRM de compra pendiente'}</small></div></div>
+      <div class="fact"><div class="k">Inversión inicial</div><div class="v num">${usd(Number(a.cost_native))}<small>${!copOn() ? '' : copCost ? '= ' + cop(Number(a.cost_cop_hist)) + ' (TRM de compra)' : 'TRM de compra pendiente'}</small></div></div>
     </div>
     <div class="meta">${verifiedBadge(a)} ${quoteWhen(a)}${q.source ? ' · ' + esc(q.source) : ''}</div>
   </button>`;
+}
+function prow(a) {
+  const d = a.detail || {}, gain = a.unrealized_native != null ? Number(a.unrealized_native) : null, sub = subOf(a);
+  let line;
+  if (sub === 'property') line = [d.property_type, d.city, d.zone, d.area_m2 ? N0.format(Number(d.area_m2)) + ' m²' : null, d.rent_monthly ? 'arriendo ' + cop(Number(d.rent_monthly)) + '/mes' : null].filter(Boolean).join(' · ');
+  else if (sub === 'bond') line = [d.issuer, d.coupon_rate ? N2.format(Number(d.coupon_rate)) + ' % cupón' : null, d.matures_on ? 'vence ' + when(d.matures_on) : null].filter(Boolean).join(' · ');
+  else line = [a.account, a.symbol].filter(Boolean).join(' · ');
+  const liq = a.liquidity === 'illiquid' ? ' · no líquido' : '';
+  return `<button class="tr simple" data-open-asset="${a.id}"><div><b>${esc(a.name)}</b><small>${esc(line || a.account)}${liq}</small></div>
+    <div class="num">${showVal(a)}<small>invertido ${natf(a, a.cost_native)}</small></div>
+    <div class="r num ${gcls(gain)}">${gain == null ? 'Sin precio' : natf(a, gain, true)}<small>${a.unrealized_pct == null ? '' : pctf(Number(a.unrealized_pct))}</small></div></button>`;
+}
+function drow(a) {
+  const d = a.detail || {};
+  const line = [d.lender, d.rate ? N2.format(Number(d.rate)) + ' % E.A.' : null, d.matures_on ? 'vence ' + when(d.matures_on) : null].filter(Boolean).join(' · ');
+  return `<button class="tr simple" data-open-asset="${a.id}"><div><b>${esc(a.name)}</b><small>${esc(line || a.account)}</small></div><div class="num neg">${showVal(a)}<small>${natf(a, a.units)} adeudados</small></div><div class="r"><span class="pill neg">Deuda</span></div></button>`;
+}
+function pricedSection(id, title, list, foot = '') {
+  if (!list.length) return '';
+  return `<div class="sec reveal" id="sec-${id}"><div class="h">${title} <span class="aside num">${money(sumUsd(list))}</span></div><div class="table">${list.map(prow).join('')}</div>${foot ? `<p class="foot">${foot}</p>` : ''}</div>`;
 }
 function pageActivos() {
   const d = S.data, A = d.assets;
@@ -378,15 +414,104 @@ function pageActivos() {
   <div class="sec"><div class="h">Acciones e inversiones <span class="aside num">${money(sumUsd(hs))}</span></div>
     ${hs.length ? `<div class="cards">${hs.map(holdCard).join('')}</div>` : '<div class="card empty reveal">Sin acciones. Usa «Nuevo activo» para registrar una (también fondos, bonos, inmuebles u otra inversión con valor manual).</div>'}
     <p class="foot">«Precio de compra» es el costo total invertido dividido entre las participaciones.</p></div>
+  ${pricedSection('fondos', 'Fondos', othersOf('fund'))}${pricedSection('bonos', 'Renta fija: bonos y TES', othersOf('bond'), 'Los CDT y depósitos a plazo se registran como bóvedas (tasa, plazo y vencimiento).')}${pricedSection('inmuebles', 'Inmuebles', othersOf('property'), 'El valor de un inmueble es una valoración que tú actualizas (avalúo, catastral o estimación); queda con su fecha.')}${pricedSection('otros', 'Otros activos', othersOf('other'))}
   <div class="sec reveal" id="sec-vaults"><div class="h">Bóvedas <span class="aside num">${money(vSum)}</span></div>
-    <div class="stripe"><div><small>Capital registrado</small><b class="num">${money(sumUsd(vaults, 'cost_usd'))}</b></div><div><small>Costo histórico en COP${copHist != null ? ` · TRM de compra ${N2.format(copHist / sumUsd(vaults, 'cost_usd'))}` : ''}</small><b class="num">${copHist != null ? cop(copHist) : '<span class="warn">pendiente</span>'}</b></div><div><small>Hoy en COP (${d.fx.valuation?.source === 'live' ? 'dólar en vivo' : 'TRM'} ${N2.format(TRM())})</small><b class="num">${cop(vaultCopNow)}</b></div><div><small>Efecto de la TRM en pesos</small><b class="num ${copHist != null ? gcls(vaultCopNow - copHist) : ''}">${copHist != null ? cop(vaultCopNow - copHist, true) : '<span class="warn">pendiente</span>'}</b></div><div><small>Rendimiento acumulado</small><b class="num ${gcls(sumUsd(vaults, 'unrealized_usd'))}">${money(sumUsd(vaults, 'unrealized_usd'), true)}</b></div><div><small>Recompensas esperadas al vencer (total)</small><b class="num pos">${d.maturities.rewards?.count ? money(Number(d.maturities.rewards.usd), true) : '—'}</b></div></div>
+    <div class="stripe"><div><small>Capital registrado</small><b class="num">${money(sumUsd(vaults, 'cost_usd'))}</b></div>${copOn() ? `<div><small>Costo histórico en COP${copHist != null ? ` · TRM de compra ${N2.format(copHist / sumUsd(vaults, 'cost_usd'))}` : ''}</small><b class="num">${copHist != null ? cop(copHist) : '<span class="warn">pendiente</span>'}</b></div><div><small>Hoy en COP (${d.fx.valuation?.source === 'live' ? 'dólar en vivo' : 'TRM'} ${N2.format(TRM())})</small><b class="num">${cop(vaultCopNow)}</b></div><div><small>Efecto de la TRM en pesos</small><b class="num ${copHist != null ? gcls(vaultCopNow - copHist) : ''}">${copHist != null ? cop(vaultCopNow - copHist, true) : '<span class="warn">pendiente</span>'}</b></div>` : ''}<div><small>Rendimiento acumulado</small><b class="num ${gcls(sumUsd(vaults, 'unrealized_usd'))}">${money(sumUsd(vaults, 'unrealized_usd'), true)}</b></div><div><small>Recompensas esperadas al vencer (total)</small><b class="num pos">${d.maturities.rewards?.count ? money(Number(d.maturities.rewards.usd), true) : '—'}</b></div></div>
     <div class="table"><div class="tr vlt head"><div>Bóveda</div><div>Saldo</div><div class="hide-m">Tasa</div><div class="hide-m">Plazo</div><div>Vence</div><div>Recompensa esperada</div><div class="r">Valor</div></div>${vaults.map(vrow).join('') || '<div class="tr simple"><div class="empty">Sin bóvedas.</div></div>'}</div></div>
   <div class="sec reveal"><div class="h">Efectivo y saldos <span class="aside num">${money(cSum)}</span></div>
     <div class="table">${cash.map((a) => `<button class="tr simple" data-open-asset="${a.id}"><div><b>${esc(a.name)}</b><small>${esc(a.account)}</small></div><div class="num">${a.currency === 'USD' ? usd(Number(a.units)) : units(a)}</div><div class="r num">${showVal(a)}</div></button>`).join('') || '<div class="tr simple"><div class="empty">Sin saldos.</div></div>'}</div>
     <p class="foot">Aquí van tus saldos en efectivo, por plataforma o banco. Registra un ingreso para asignar dinero a una plataforma.</p></div>
+  ${debtsList().length ? `<div class="sec reveal" id="sec-deudas"><div class="h">Deudas <span class="aside num neg">${money(sumUsd(debtsList()))}</span></div><div class="table">${debtsList().map(drow).join('')}</div><p class="foot">Las deudas restan de tu patrimonio. Registra los pagos con «Registrar pago» dentro de cada deuda.</p></div>` : ''}
   ${d.excluded.length ? `<details class="sec reveal fold"><summary class="h">Fondos de terceros <span class="aside muted">No cuentan en tu patrimonio</span></summary><div class="table">${d.excluded.map((a) => `<div class="tr simple" style="opacity:.75"><div><b>${esc(a.name)}</b><small>${esc(a.notes || '')}</small></div><div class="num">${N2.format(Number(a.ref_balance))} ${a.currency}<small>${a.vault?.rate != null ? N1.format(Number(a.vault.rate) * 100).replace(/,0$/, '') + ' % E.A. · ' + a.vault.term_days + ' días' : ''}</small></div><div class="r"><span class="pill">Excluido</span></div></div>`).join('')}</div></details>` : ''}`;
 }
 
+// ---------- datos por tipo de activo (inmueble, bono, fondo, deuda) ----------
+const DETAIL_DEFS = {
+  property: [['property_type', 'Tipo', 'select', ['Apartamento', 'Casa', 'Lote', 'Local', 'Oficina', 'Otro']], ['city', 'Ciudad'], ['zone', 'Zona o barrio'], ['area_m2', 'Área (m²)', 'num'], ['rent_monthly', 'Arriendo mensual (COP, si lo alquilas)', 'num'], ['valuation_source', 'Fuente de la valoración', 'select', ['Avalúo comercial', 'Valor catastral', 'Estimación propia', 'Precio de compra']]],
+  bond: [['issuer', 'Emisor'], ['coupon_rate', 'Cupón (% anual)', 'num'], ['coupon_freq', 'Pago de cupón', 'select', ['Mensual', 'Trimestral', 'Semestral', 'Anual', 'Al vencimiento']], ['matures_on', 'Vencimiento', 'date'], ['face_value', 'Valor nominal por título', 'num']],
+  fund: [['manager', 'Administrador'], ['fund_type', 'Tipo de fondo']],
+  other: [['kind_label', '¿Qué es?']],
+  debt: [['lender', 'Acreedor'], ['rate', 'Tasa (% E.A.)', 'num'], ['matures_on', 'Vencimiento', 'date']],
+};
+const detailKey = (a) => (a.kind === 'debt' ? 'debt' : subOf(a));
+function detailInputs(key, d = {}, prefix = 'd_') {
+  const defs = DETAIL_DEFS[key] || [];
+  const cells = defs.map(([k, label, type, opts]) => {
+    const v = d[k] ?? '';
+    const input = type === 'select' ? `<select class="inp" name="${prefix}${k}"><option value="">—</option>${opts.map((o) => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+      : `<input class="inp" ${type === 'date' ? 'type="date"' : type === 'num' ? 'inputmode="decimal"' : 'maxlength="80"'} name="${prefix}${k}" value="${esc(type === 'num' && v !== '' ? String(v).replace('.', ',') : v)}">`;
+    return `<div class="field"><label>${label}</label>${input}</div>`;
+  });
+  let html = '';
+  for (let i = 0; i < cells.length; i += 2) html += `<div class="two">${cells[i]}${cells[i + 1] || '<div></div>'}</div>`;
+  return html;
+}
+function readDetail(form, key, prefix = 'd_') {
+  const out = {}, f = new FormData(form);
+  for (const [k, , type] of DETAIL_DEFS[key] || []) {
+    const raw = f.get(prefix + k); if (raw == null || raw === '') continue;
+    if (type === 'num') { const n = parseNum(raw, { thousandsDot: k === 'rent_monthly' || k === 'face_value' }); if (n === null) return { error: 'Revisa los números: hay un valor no válido' }; if (n !== '') out[k] = n; } else out[k] = raw;
+  }
+  return { detail: out };
+}
+const KIND_LABEL = { stock: 'Acción / inversión', fund: 'Fondo', bond: 'Bono / TES', property: 'Inmueble', other: 'Otro activo' };
+const kindLabel = (a) => (a.kind === 'holding' ? KIND_LABEL[subOf(a)] : a.kind === 'vault' ? 'Bóveda' : a.kind === 'debt' ? 'Deuda' : 'Efectivo');
+function pricedBody(a) {
+  const d = a.detail || {}, sub = subOf(a), gain = a.unrealized_native != null ? Number(a.unrealized_native) : null, prop = sub === 'property';
+  const rows = [];
+  if (prop) {
+    if (d.property_type) rows.push(['Tipo', esc(d.property_type)]);
+    if (d.city || d.zone) rows.push(['Ubicación', esc([d.city, d.zone].filter(Boolean).join(' · '))]);
+    if (d.area_m2) rows.push(['Área', N0.format(Number(d.area_m2)) + ' m²']);
+    if (d.area_m2 && a.value_cop != null) rows.push(['Valor por m²', cop(Number(a.value_cop) / Number(d.area_m2))]);
+    if (d.rent_monthly) { rows.push(['Arriendo mensual', cop(Number(d.rent_monthly))]); if (a.value_cop) rows.push(['Rentabilidad por arriendo (bruta, anual)', pctf(Number(d.rent_monthly) * 12 / Number(a.value_cop))]); }
+    rows.push(['Última valoración', d.valued_on ? when(d.valued_on) + (d.valuation_source ? ' · ' + esc(d.valuation_source) : '') : '<span class="warn">sin fecha</span>']);
+  } else if (sub === 'bond') {
+    if (d.issuer) rows.push(['Emisor', esc(d.issuer)]);
+    if (d.coupon_rate) rows.push(['Cupón', N2.format(Number(d.coupon_rate)) + ' % anual' + (d.coupon_freq ? ' · ' + esc(d.coupon_freq) : '')]);
+    if (d.face_value && d.coupon_rate) rows.push(['Cupón anual estimado', natf(a, Number(a.units) * Number(d.face_value) * Number(d.coupon_rate) / 100)]);
+    if (d.matures_on) { const left = Math.round((Date.parse(d.matures_on) - Date.parse(S.data.today)) / 86400000); rows.push(['Vencimiento', when(d.matures_on) + ` <span class="muted">· ${left < 0 ? 'vencido' : left === 0 ? 'hoy' : 'en ' + left + ' días'}</span>`]); }
+  } else if (sub === 'fund') { if (d.manager) rows.push(['Administrador', esc(d.manager)]); if (d.fund_type) rows.push(['Tipo', esc(d.fund_type)]); }
+  else if (d.kind_label) rows.push(['Qué es', esc(d.kind_label)]);
+  const copRows = copOn() ? `<dt>Costo en COP (TRM de compra)</dt><dd class="num">${a.cop_hist_complete && a.cost_cop_hist != null ? cop(Number(a.cost_cop_hist)) : '<span class="warn">pendiente</span>'}</dd>` : '';
+  return `
+    <div class="big-val num">${showVal(a)}</div>
+    <div class="num ${gcls(gain)}" style="font-weight:500">${gain == null ? 'Sin valoración' : `${natf(a, gain, true)} · ${pctf(a.unrealized_pct == null ? null : Number(a.unrealized_pct))}`} <span class="muted" style="font-weight:400">frente a lo que pagaste</span></div>
+    <dl class="dl" style="margin-top:22px">
+      ${prop ? '' : `<dt>Cantidad</dt><dd class="num">${N9.format(Number(a.units))}</dd>`}
+      <dt>${prop ? 'Valor actual estimado' : 'Precio actual'}</dt><dd class="num">${a.price != null ? natf(a, a.price) : '—'} ${pill(a)}</dd>
+      <dt>${prop ? 'Precio de compra' : 'Invertido'}</dt><dd class="num">${natf(a, a.cost_native)}</dd>
+      ${S.cur === 'COP' && a.currency !== 'COP' ? `<dt>Valor en COP</dt><dd class="num">${cop(Number(a.value_cop))}</dd>` : S.cur === 'USD' && a.currency === 'COP' ? `<dt>Valor en USD</dt><dd class="num">${usd(Number(a.value_usd))}</dd>` : ''}
+      ${copRows}
+      ${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}
+    </dl>
+    <div class="sub">Liquidez</div>
+    <div class="chips" style="margin-top:10px">${[['liquid', 'Líquido'], ['illiquid', 'No líquido']].map(([k, l]) => `<button class="chip" data-liq="${k}" aria-pressed="${a.liquidity === k}">${l}</button>`).join('')}</div>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">Lo no líquido se muestra aparte en la vista de liquidez (por ejemplo un inmueble).</p>
+    <div class="sub">${prop ? 'Actualizar la valoración' : 'Actualizar el precio'}</div>
+    <form id="valForm" autocomplete="off"><div class="two"><div class="field"><label>${prop ? 'Valor estimado' : 'Precio por unidad'} (${a.currency})</label><input class="inp" name="price" inputmode="decimal" placeholder="0" value="${a.price != null ? String(rnd(Number(a.price), 4)).replace('.', ',') : ''}"></div>
+      <div class="field"><label>Fecha de la valoración</label><input class="inp" type="date" name="date" max="${S.data.today}" value="${S.data.today}"></div></div>
+      <div class="field"><label>Fuente o nota (opcional)</label><input class="inp" name="note" maxlength="200" placeholder="${prop ? 'Ej.: avalúo comercial de la corredora' : 'Ej.: extracto del mes'}"></div>
+      <div style="margin-top:14px"><button class="btn small" type="submit">Guardar valoración</button></div><div class="hint">Nunca se inventa un valor: este lo pones tú y queda con fecha.</div></form>
+    <div class="sub">Datos del activo</div>
+    <form id="detailForm" autocomplete="off">${detailInputs(sub, d)}<div style="margin-top:14px"><button class="btn small" type="submit">Guardar datos</button></div></form>`;
+}
+function debtBody(a) {
+  const d = a.detail || {}, r = d.rate ? Number(d.rate) / 100 : null;
+  const monthly = r != null ? Number(a.units) * (Math.pow(1 + r, 1 / 12) - 1) : null;
+  return `
+    <div class="big-val num neg">${showVal(a)}</div><div class="muted num">${natf(a, a.units)} adeudados</div>
+    <dl class="dl" style="margin-top:22px">
+      ${d.lender ? `<dt>Acreedor</dt><dd>${esc(d.lender)}</dd>` : ''}
+      ${d.rate ? `<dt>Tasa</dt><dd class="num">${N2.format(Number(d.rate))} % E.A.</dd>` : ''}
+      ${monthly != null ? `<dt>Intereses estimados al mes</dt><dd class="num">≈ ${natf(a, monthly)}</dd>` : ''}
+      ${d.matures_on ? `<dt>Vencimiento</dt><dd>${when(d.matures_on)}</dd>` : ''}
+    </dl>
+    <div class="acts" style="margin-top:18px"><button class="btn primary" data-act="pay-debt" data-asset="${a.id}">Registrar pago</button><button class="btn" data-act="debt-more" data-asset="${a.id}">Aumento o intereses</button></div>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">Un pago sale de una de tus cuentas y reduce lo que debes: el patrimonio neto no cambia. Un aumento (nuevo desembolso o intereses causados) suma a la deuda.</p>
+    <div class="sub">Datos de la deuda</div>
+    <form id="detailForm" autocomplete="off">${detailInputs('debt', d)}<div style="margin-top:14px"><button class="btn small" type="submit">Guardar datos</button></div></form>`;
+}
 // ---------- detalle de activo ----------
 const PX_RANGES = [['1D', '1D'], ['1S', '1S'], ['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['1A', '1A'], ['TODO', 'Todo']];
 function openAsset(id) {
@@ -395,7 +520,7 @@ function openAsset(id) {
   const movs = S.data.movements.filter((m) => !m.void && (m.asset_id === id || m.to_asset_id === id || m.funding === id || m.destination === id)).slice(0, 8);
   const gain = a.unrealized_usd != null ? Number(a.unrealized_usd) : null;
   let body = '';
-  if (a.kind === 'holding') {
+  if (a.kind === 'holding' && subOf(a) === 'stock') {
     const q = a.quote || {};
     const copCost = a.cop_hist_complete && a.cost_cop_hist != null;
     body = `
@@ -411,8 +536,8 @@ function openAsset(id) {
         <dt>Precio actual</dt><dd class="num">${a.price != null ? usd(Number(a.price), false, 4) : '—'} ${pill(a)}</dd>
         <dt>Valor actual</dt><dd class="num">${a.value_usd != null ? usd(Number(a.value_usd)) + ' · ' + cop(Number(a.value_cop)) : '—'}</dd>
         <dt>Ganancia no realizada</dt><dd class="num ${gcls(gain)}">${gain == null ? '—' : `${usd(gain, true)} · ${pctf(a.unrealized_pct == null ? null : Number(a.unrealized_pct))}`}</dd>
-        <dt>TRM de compra</dt><dd class="num">${copCost ? `${cop(Number(a.cost_cop_hist))} <span class="muted">costo en COP</span>` : '<span class="warn">pendiente</span>'}</dd>
-        ${a.unrealized_cop_real != null ? `<dt>Ganancia en pesos (con la TRM)</dt><dd class="num ${gcls(Number(a.unrealized_cop_real))}">${cop(Number(a.unrealized_cop_real), true)}</dd>` : ''}
+        ${copOn() ? `<dt>TRM de compra</dt><dd class="num">${copCost ? `${cop(Number(a.cost_cop_hist))} <span class="muted">costo en COP</span>` : '<span class="warn">pendiente</span>'}</dd>` : ''}
+        ${copOn() && a.unrealized_cop_real != null ? `<dt>Ganancia en pesos (con la TRM)</dt><dd class="num ${gcls(Number(a.unrealized_cop_real))}">${cop(Number(a.unrealized_cop_real), true)}</dd>` : ''}
         ${Number(a.realized_usd) ? `<dt>Ganancia realizada</dt><dd class="num ${gcls(Number(a.realized_usd))}">${usd(Number(a.realized_usd), true)}</dd>` : ''}
       </dl>
       ${(S.data.meta.reconciliation || []).filter((r) => r.asset_id === id).map((r) => `<div class="sub">Conciliación con el documento</div><dl class="dl"><dt>${esc(r.title)}</dt><dd class="num">mostrado ${usd(Number(r.reported))} · calculado ${usd(Number(r.derived))}</dd></dl><p class="muted" style="font-size:12.5px;margin:8px 0 0">${esc(r.note)}</p>`).join('')}
@@ -425,6 +550,10 @@ function openAsset(id) {
       <div class="sub">Modo del precio</div>
       <div class="chips" id="modes" style="margin-top:10px">${[['live', 'Automático'], ['manual', 'Manual']].map(([k, l]) => `<button class="chip" data-mode="${k}" aria-pressed="${q.mode === k}">${l}</button>`).join('')}</div>
       <div id="modeBox"></div>`;
+  } else if (a.kind === 'holding') {
+    body = pricedBody(a);
+  } else if (a.kind === 'debt') {
+    body = debtBody(a);
   } else if (a.kind === 'vault') {
     const v = a.vault || {}; const m = v.maturity;
     const r = v.rate != null ? Number(v.rate) : null;
@@ -434,8 +563,8 @@ function openAsset(id) {
       <div class="big-val num">${showVal(a)}</div><div class="muted num">${units(a)} · ${S.cur === 'COP' ? usd(Number(a.value_usd)) : cop(Number(a.value_cop))}</div>
       <dl class="dl" style="margin-top:22px">
         <dt>Capital registrado</dt><dd class="num">${a.currency === 'COP' ? cop(Number(a.cost_native)) : N2.format(Number(a.cost_native)) + ' ' + a.currency}</dd>
-        <dt>Costo en COP (TRM original)</dt><dd class="num">${a.cop_hist_complete && a.cost_cop_hist != null ? `${cop(Number(a.cost_cop_hist))} <span class="muted">· TRM de compra ${N2.format(Number(a.cost_cop_hist) / Number(a.cost_native))}</span>` : '<span class="warn">pendiente: el corte no trae la TRM</span>'}</dd>
-        ${a.unrealized_cop_real != null ? `<dt>Efecto de la TRM en pesos (en vivo)</dt><dd class="num ${gcls(Number(a.unrealized_cop_real))}">${cop(Number(a.unrealized_cop_real), true)}</dd>` : ''}
+        ${copOn() ? `<dt>Costo en COP (TRM original)</dt><dd class="num">${a.cop_hist_complete && a.cost_cop_hist != null ? `${cop(Number(a.cost_cop_hist))} <span class="muted">· TRM de compra ${N2.format(Number(a.cost_cop_hist) / Number(a.cost_native))}</span>` : '<span class="warn">pendiente: falta la TRM de compra</span>'}</dd>` : ''}
+        ${copOn() && a.unrealized_cop_real != null ? `<dt>Efecto de la TRM en pesos (en vivo)</dt><dd class="num ${gcls(Number(a.unrealized_cop_real))}">${cop(Number(a.unrealized_cop_real), true)}</dd>` : ''}
         <dt>Rendimiento acumulado</dt><dd class="num ${gcls(Number(a.unrealized_native))}">${a.currency === 'COP' ? cop(Number(a.unrealized_native), true) : (Number(a.unrealized_native) >= 0 ? '+' : MINUS) + N2.format(Math.abs(Number(a.unrealized_native))) + ' ' + a.currency}</dd>
         <dt>Vencimiento</dt><dd>${m ? `${when(m.date)} <span class="muted">· ${m.overdue ? 'vencida' : m.days_left === 0 ? 'hoy' : 'en ' + m.days_left + ' días'}</span>` : '<span class="warn">sin fecha</span>'}</dd>
         ${monthly != null ? `<dt>Referencia a la tasa mostrada</dt><dd class="num">≈ ${a.currency === 'COP' ? cop(monthly) : N2.format(monthly) + ' ' + a.currency} al mes</dd>` : ''}
@@ -454,9 +583,9 @@ function openAsset(id) {
       </form>`;
   } else {
     body = `<div class="big-val num">${showVal(a)}</div><dl class="dl"><dt>Saldo</dt><dd class="num">${a.currency === 'USD' ? usd(Number(a.units)) : units(a)}</dd>
-      <dt>Costo en COP (TRM original)</dt><dd class="num">${a.cop_hist_complete && a.cost_cop_hist != null ? cop(Number(a.cost_cop_hist)) : '<span class="warn">pendiente</span>'}</dd></dl>`;
+      ${copOn() ? `<dt>Costo en COP (TRM original)</dt><dd class="num">${a.cop_hist_complete && a.cost_cop_hist != null ? cop(Number(a.cost_cop_hist)) : '<span class="warn">pendiente</span>'}</dd>` : ''}</dl>`;
   }
-  dr.innerHTML = `<div class="sheet-in"><div class="sheet-h"><div><h2>${esc(a.name)}</h2><p>${esc(a.account)} · ${a.kind === 'holding' ? 'Acción / inversión' : a.kind === 'vault' ? 'Bóveda' : 'Efectivo'}${a.include === false ? ' · no cuenta' : ''} ${a.kind === 'holding' ? verifiedBadge(a) : ''}</p></div><button class="icon-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
+  dr.innerHTML = `<div class="sheet-in"><div class="sheet-h"><div><h2>${esc(a.name)}</h2><p>${esc(a.account)} · ${kindLabel(a)}${a.include === false ? ' · no cuenta' : ''} ${a.kind === 'holding' ? verifiedBadge(a) : ''}</p></div><button class="icon-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
     <div class="sheet-b">${a.include === false ? `<p class="empty">${esc(a.notes || '')}</p>` : body}
       ${a.include === false ? '' : `<div class="sub">Nombre</div><form id="nameForm" style="display:flex;gap:10px;margin-top:8px"><input class="inp" name="name" value="${esc(a.name)}" maxlength="60"><button class="btn small" type="submit">Guardar</button></form>`}
       <div class="sub">Últimos movimientos</div>
@@ -473,7 +602,20 @@ function openAsset(id) {
     if (await mutate(() => api('PATCH', `/api/assets/${id}`, { vault }), 'Condiciones guardadas')) openAsset(id);
   });
   $$('[data-mode]', dr).forEach((b) => b.addEventListener('click', () => modeBox(a, b.dataset.mode)));
-  if (a.kind === 'holding') {
+  if (a.kind === 'holding' && subOf(a) !== 'stock') {
+    $$('[data-liq]', dr).forEach((b) => b.addEventListener('click', async () => { if (await mutate(() => api('PATCH', `/api/assets/${id}`, { liquidity: b.dataset.liq }), 'Liquidez actualizada')) openAsset(id); }));
+    $('#valForm', dr)?.addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = new FormData(e.target); const price = parseNum(f.get('price'), { thousandsDot: a.currency === 'COP' }); if (!price) return toast('Escribe un valor válido', true);
+      if (await mutate(() => api('POST', `/api/assets/${id}/price`, { price, note: f.get('note'), date: f.get('date') || undefined }), 'Valoración guardada')) openAsset(id);
+    });
+  }
+  if ((a.kind === 'holding' && subOf(a) !== 'stock') || a.kind === 'debt') {
+    $('#detailForm', dr)?.addEventListener('submit', async (e) => {
+      e.preventDefault(); const r = readDetail(e.target, detailKey(a)); if (r.error) return toast(r.error, true);
+      if (await mutate(() => api('PATCH', `/api/assets/${id}`, { detail: r.detail }), 'Datos guardados')) openAsset(id);
+    });
+  }
+  if (a.kind === 'holding' && subOf(a) === 'stock') {
     modeBox(a, a.quote?.mode, true);
     $$('[data-pxr]', dr).forEach((b) => b.addEventListener('click', () => { S.pxRange = b.dataset.pxr; lsSet('pat.px', S.pxRange); $$('[data-pxr]', dr).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); pxChart(a); }));
     pxChart(a);
@@ -520,7 +662,7 @@ function modeBox(a, mode, initial = false) {
     box.innerHTML = `<form id="liveForm" class="two" style="align-items:end"><div class="field"><label>Símbolo en bolsa</label><input class="inp" name="symbol" value="${esc(a.quote?.symbol || a.symbol || '')}" maxlength="12" style="text-transform:uppercase"></div><div style="margin-top:16px"><button class="btn small" type="submit">Verificar y activar</button></div></form>`;
     $('#liveForm').addEventListener('submit', async (e) => { e.preventDefault(); const symbol = new FormData(e.target).get('symbol'); if (await mutate(() => api('PATCH', `/api/assets/${a.id}`, { quote_mode: 'live', symbol }), 'Precio automático activado')) openAsset(a.id); });
   } else {
-    box.innerHTML = `<form id="manualForm"><div class="two"><div class="field"><label>Precio por participación (USD)</label><input class="inp" name="price" inputmode="decimal" placeholder="0,00" value="${a.price != null ? String(rnd(Number(a.price), 4)).replace('.', ',') : ''}"></div><div class="field"><label>Nota (opcional)</label><input class="inp" name="note" maxlength="200" placeholder="Fuente de la valoración"></div></div><div style="margin-top:14px"><button class="btn small" type="submit">Guardar valoración</button></div><div class="hint">Nunca se inventa un precio: este valor lo pones tú y queda con fecha.</div></form>`;
+    box.innerHTML = `<form id="manualForm"><div class="two"><div class="field"><label>Precio por participación (${tcur})</label><input class="inp" name="price" inputmode="decimal" placeholder="0,00" value="${a.price != null ? String(rnd(Number(a.price), 4)).replace('.', ',') : ''}"></div><div class="field"><label>Nota (opcional)</label><input class="inp" name="note" maxlength="200" placeholder="Fuente de la valoración"></div></div><div style="margin-top:14px"><button class="btn small" type="submit">Guardar valoración</button></div><div class="hint">Nunca se inventa un precio: este valor lo pones tú y queda con fecha.</div></form>`;
     $('#manualForm').addEventListener('submit', async (e) => { e.preventDefault(); const f = new FormData(e.target); const price = parseNum(f.get('price')); if (!price) return toast('Escribe un precio válido', true); if (await mutate(() => api('POST', `/api/assets/${a.id}/price`, { price, note: f.get('note') }), 'Valoración guardada')) openAsset(a.id); });
   }
 }
@@ -539,14 +681,15 @@ function mvTitle(m) {
 }
 const mvSubject = (m) => { const a = esc(assetById(m.asset_id)?.name ?? m.asset_id); return m.type === 'traslado' ? `${a} → ${esc(assetById(m.to_asset_id)?.name ?? '')}` : a; };
 function mvAmount(m) {
+  const A0 = assetById(m.asset_id) || { currency: 'USD' };
   const cur = (v, c) => (c === 'COP' ? cop(Number(v)) : c === 'USDC' ? `${N2.format(Number(v))} USDC` : usd(Number(v)));
   switch (m.type) {
-    case 'apertura': { const a = assetById(m.asset_id); return a?.kind === 'holding' ? { main: `${N9.format(Number(m.quantity))} acc.`, sub: `costo ${usd(Number(m.cost))}`, cls: '' } : { main: cur(m.quantity, a?.currency), sub: m.trm ? `TRM ${N2.format(Number(m.trm))}` : 'corte inicial', cls: '' }; }
+    case 'apertura': { const a = assetById(m.asset_id); return a?.kind === 'holding' ? { main: `${N9.format(Number(m.quantity))} acc.`, sub: `costo ${natf(A0, m.cost)}`, cls: '' } : { main: cur(m.quantity, a?.currency), sub: m.trm ? `TRM ${N2.format(Number(m.trm))}` : 'corte inicial', cls: '' }; }
     case 'ingreso': case 'rendimiento': return { main: '+' + cur(m.amount, m.currency), sub: m.trm ? `TRM ${N2.format(Number(m.trm))}` : '', cls: 'pos' };
     case 'retiro': return { main: MINUS + cur(m.amount, m.currency), sub: m.trm ? `TRM ${N2.format(Number(m.trm))}` : '', cls: 'neg' };
     case 'traslado': return { main: cur(m.amount, m.currency), sub: m.trm ? `TRM ${N2.format(Number(m.trm))}` : '', cls: '' };
-    case 'compra': return { main: `+${N9.format(Number(m.quantity))} acc.`, sub: `a ${usd(Number(m.price))} · ${usd(Number(m.quantity) * Number(m.price) + Number(m.fee || 0))}`, cls: '' };
-    case 'venta': return { main: `${MINUS}${N9.format(Number(m.quantity))} acc.`, sub: `a ${usd(Number(m.price))} · ${usd(Number(m.quantity) * Number(m.price) - Number(m.fee || 0))}`, cls: '' };
+    case 'compra': return { main: `+${N9.format(Number(m.quantity))} acc.`, sub: `a ${natf(A0, m.price)} · ${natf(A0, Number(m.quantity) * Number(m.price) + Number(m.fee || 0))}`, cls: '' };
+    case 'venta': return { main: `${MINUS}${N9.format(Number(m.quantity))} acc.`, sub: `a ${natf(A0, m.price)} · ${natf(A0, Number(m.quantity) * Number(m.price) - Number(m.fee || 0))}`, cls: '' };
     default: return { main: '', sub: '', cls: '' };
   }
 }
@@ -585,7 +728,7 @@ let MF = null;
 const moneyAssets = () => S.data.assets.filter((a) => a.kind === 'cash' || a.kind === 'vault');
 function optionsFor(list, sel, extra = '') {
   const by = {}; list.forEach((a) => (by[a.account] ||= []).push(a));
-  return Object.entries(by).map(([acc, xs]) => `<optgroup label="${esc(acc)}">${xs.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} · ${a.currency}</option>`).join('')}</optgroup>`).join('') + extra;
+  return Object.entries(by).map(([acc, xs]) => `<optgroup label="${esc(acc)}">${xs.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} · ${a.currency}${a.kind === 'debt' ? ' · deuda' : ''}</option>`).join('')}</optgroup>`).join('') + extra;
 }
 const NEW_ASSET_OPT = '<option value="__new">＋ Nuevo activo…</option>';
 const defaultCurrencyFor = (id) => (assetById(id)?.currency === 'COP' ? 'COP' : 'USD');
@@ -594,7 +737,7 @@ function openMovement(pre = {}) {
   const first = moneyAssets().find((a) => a.kind === 'cash') || moneyAssets()[0];
   const preAsset = pre.asset ? assetById(pre.asset) : null;
   const type = pre.type || (preAsset?.kind === 'holding' ? 'compra' : 'ingreso');
-  MF = { type, date: S.data.today, asset_id: preAsset?.id || (type === 'compra' || type === 'venta' ? holdings()[0]?.id : first?.id) || '', to_asset_id: '', amount: '', currency: preAsset ? defaultCurrencyFor(preAsset.id) : 'COP', trm: String(TRM()).replace('.', ','), quantity: '', price: '', fee: '', funding: 'externo', destination: 'externo', note: '' };
+  MF = { type, date: S.data.today, asset_id: preAsset?.id || (type === 'compra' || type === 'venta' ? priced()[0]?.id : first?.id) || '', to_asset_id: pre.to || '', amount: '', currency: preAsset ? defaultCurrencyFor(preAsset.id) : pre.to ? defaultCurrencyFor(pre.to) : 'COP', trm: String(TRM()).replace('.', ','), quantity: '', price: '', fee: '', funding: 'externo', destination: 'externo', note: '' };
   renderMovementForm();
   sheetIn($('#modal'));
 }
@@ -603,7 +746,9 @@ function renderMovementForm() {
   const types = [['ingreso', 'Ingreso'], ['compra', 'Compra'], ['venta', 'Venta'], ['rendimiento', 'Rendimiento'], ['retiro', 'Retiro'], ['traslado', 'Traslado']];
   const help = { ingreso: 'Dinero que entra a tu patrimonio (salario, pago, aporte). Asígnalo a una plataforma o activo.', retiro: 'Dinero que sale de tu patrimonio (gasto, transferencia a terceros).', rendimiento: 'Intereses o dividendos recibidos: suman ganancia, no capital.', traslado: 'Mover dinero entre tus activos. No cambia el patrimonio.', compra: 'Comprar participaciones de una acción o inversión.', venta: 'Vender participaciones. La ganancia se calcula con el costo promedio.' }[f.type];
   const assetLabel = { ingreso: '¿Dónde entró?', retiro: '¿De dónde salió?', rendimiento: '¿Dónde se generó?', traslado: 'Sale de', compra: 'Activo', venta: 'Activo' }[f.type];
-  const list = trade ? holdings() : moneyAssets();
+  const flow = f.type === 'ingreso' || f.type === 'retiro';
+  const list = trade ? priced() : flow ? [...moneyAssets(), ...debtsList()] : moneyAssets();
+  const tcur = assetById(f.asset_id)?.currency === 'COP' ? 'COP' : 'USD';
   const fundOpts = (key, label, ext) => `<div class="field"><label>${label}</label><select class="inp" name="${key}"><option value="externo" ${f[key] === 'externo' ? 'selected' : ''}>${ext}</option>${optionsFor(moneyAssets(), f[key])}</select></div>`;
   m.innerHTML = `<form class="sheet-in" id="mvForm" autocomplete="off" novalidate>
     <div class="sheet-h"><div><h2>Registrar movimiento</h2><p>${esc(help)}</p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
@@ -611,7 +756,7 @@ function renderMovementForm() {
       <div class="types" role="group" aria-label="Tipo">${types.map(([k, l]) => `<button type="button" data-type="${k}" aria-pressed="${f.type === k}">${l}</button>`).join('')}</div>
       <div class="two"><div class="field"><label>Fecha</label><input class="inp" type="date" name="date" value="${f.date}" max="${S.data.today}"></div>
         <div class="field"><label>${assetLabel}</label><select class="inp" name="asset_id">${optionsFor(list, f.asset_id, trade && !list.length ? '' : NEW_ASSET_OPT)}</select></div></div>
-      ${f.type === 'traslado' ? `<div class="field"><label>Llega a</label><select class="inp" name="to_asset_id"><option value="">Elige…</option>${optionsFor(moneyAssets().filter((a) => a.id !== f.asset_id), f.to_asset_id)}</select></div>` : ''}
+      ${f.type === 'traslado' ? `<div class="field"><label>Llega a</label><select class="inp" name="to_asset_id"><option value="">Elige…</option>${optionsFor([...moneyAssets(), ...debtsList()].filter((a) => a.id !== f.asset_id), f.to_asset_id)}</select></div>` : ''}
       ${trade ? `
         <div class="two"><div class="field"><label>Cantidad de participaciones</label><input class="inp" name="quantity" inputmode="decimal" placeholder="0,000000000" value="${esc(f.quantity)}"><div class="hint" data-hint="quantity"></div></div>
           <div class="field"><label>Precio por participación (USD)</label><input class="inp" name="price" inputmode="decimal" placeholder="0,00" value="${esc(f.price)}"><div class="hint" data-hint="price"></div></div></div>
@@ -621,7 +766,7 @@ function renderMovementForm() {
       : `<div class="two"><div class="field"><label>Monto</label><input class="inp" name="amount" inputmode="decimal" placeholder="0" value="${esc(f.amount)}"><div class="hint" data-hint="amount"></div></div>
           <div class="field"><label>Moneda</label><select class="inp" name="currency">${['COP', 'USD'].map((c) => `<option ${f.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div></div>
          <div class="field"><label>TRM del día <span class="faint">(se guarda con el movimiento)</span></label><input class="inp" name="trm" inputmode="decimal" value="${esc(f.trm)}"><div class="hint" data-hint="trm"></div></div>`}
-      <div class="field"><label>Nota (opcional)</label><input class="inp" name="note" maxlength="300" placeholder="Ej.: pago del cliente X" value="${esc(f.note)}"></div>
+      <div class="field"><label>Nota (opcional)</label><input class="inp" name="note" maxlength="300" placeholder="Ej.: salario de noviembre" value="${esc(f.note)}"></div>
       <div class="preview" id="preview" aria-live="polite"><span class="muted">Completa los datos para ver cómo cambia tu patrimonio.</span></div>
     </div>
     <div class="sheet-f"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" id="mvSubmit" disabled>Registrar</button></div></form>`;
@@ -629,7 +774,7 @@ function renderMovementForm() {
   $$('[data-type]', form).forEach((b) => b.addEventListener('click', () => {
     collect(); const was = MF.type; MF.type = b.dataset.type;
     const nowTrade = MF.type === 'compra' || MF.type === 'venta', wasTrade = was === 'compra' || was === 'venta';
-    if (nowTrade !== wasTrade) MF.asset_id = (nowTrade ? holdings()[0]?.id : (moneyAssets().find((a) => a.kind === 'cash') || moneyAssets()[0])?.id) || '';
+    if (nowTrade !== wasTrade) MF.asset_id = (nowTrade ? priced()[0]?.id : (moneyAssets().find((a) => a.kind === 'cash') || moneyAssets()[0])?.id) || '';
     renderMovementForm();
     if (!reduced()) gsap.from($$('.sheet-b > *', $('#modal')), { y: 8, opacity: 0, duration: 0.35, stagger: 0.02, clearProps: 'transform,opacity' });
   }));
@@ -650,14 +795,14 @@ function collect() {
   const trade = MF.type === 'compra' || MF.type === 'venta';
   const hint = (name, raw, opts) => { const h = $(`[data-hint="${name}"]`, form); if (!h) return; if (!raw) { h.textContent = ''; h.className = 'hint'; return; } const p = parseNum(raw, opts); h.className = 'hint' + (p === null ? ' bad' : ''); h.textContent = p === null ? 'Número no válido' : p === '' ? '' : `= ${nf(9).format(Number(p))}`; };
   hint('amount', MF.amount, { thousandsDot: MF.currency === 'COP' }); hint('trm', MF.trm, { thousandsDot: true }); hint('quantity', MF.quantity); hint('price', MF.price); hint('fee', MF.fee);
-  if (trade) { const q = parseNum(MF.quantity), p = parseNum(MF.price), fee = parseNum(MF.fee) || '0'; const t = $('#tradeTotal', form); if (t) t.textContent = q && p ? usd(Number(q) * Number(p) + (MF.type === 'compra' ? 1 : -1) * Number(fee), false, 2) : '—'; }
+  if (trade) { const q = parseNum(MF.quantity), p = parseNum(MF.price), fee = parseNum(MF.fee) || '0'; const t = $('#tradeTotal', form); if (t) { const tot = Number(q) * Number(p) + (MF.type === 'compra' ? 1 : -1) * Number(fee); t.textContent = q && p ? (assetById(MF.asset_id)?.currency === 'COP' ? cop(tot) : usd(tot, false, 2)) : '—'; } }
 }
 function payload() {
   const f = MF, trade = f.type === 'compra' || f.type === 'venta';
   const p = { type: f.type, date: f.date, asset_id: f.asset_id, note: f.note };
   const trm = parseNum(f.trm, { thousandsDot: true }); if (trm === null) return { error: 'La TRM no es un número válido' }; p.trm = trm;
   if (trade) {
-    const q = parseNum(f.quantity), pr = parseNum(f.price), fee = parseNum(f.fee);
+    const cc = assetById(f.asset_id)?.currency === 'COP'; const q = parseNum(f.quantity), pr = parseNum(f.price, { thousandsDot: cc }), fee = parseNum(f.fee, { thousandsDot: cc });
     if (!q || q === null) return { wait: true }; if (!pr || pr === null) return { wait: true }; if (fee === null) return { error: 'Comisión no válida' };
     Object.assign(p, { quantity: q, price: pr, fee: fee || '0' }); p[f.type === 'compra' ? 'funding' : 'destination'] = f.type === 'compra' ? f.funding : f.destination;
   } else {
@@ -695,48 +840,64 @@ async function submitMovement(e) {
 
 // ---------- formulario de activo nuevo ----------
 let AF = null;
+const ASSET_TYPES = [['stock', 'Acción / ETF'], ['fund', 'Fondo'], ['bond', 'Bono / TES'], ['property', 'Inmueble'], ['other', 'Otro activo'], ['vault', 'Bóveda / CDT'], ['cash', 'Efectivo / saldo'], ['debt', 'Deuda']];
+const HOLD_TYPES = ['stock', 'fund', 'bond', 'property', 'other'];
+const typeDefaults = (t) => ({ currency: ['property', 'bond', 'debt'].includes(t) ? 'COP' : t === 'vault' ? 'USDC' : 'USD', quote_mode: t === 'stock' ? 'live' : 'manual' });
 function openAssetForm(opts = {}) {
-  AF = { kind: opts.kind || 'holding', returnToMovement: !!opts.returnToMovement, currency: 'USD', quote_mode: 'live' };
+  const t = !opts.kind || opts.kind === 'holding' ? 'stock' : opts.kind;
+  AF = { type: t, returnToMovement: !!opts.returnToMovement, ...typeDefaults(t) };
   renderAssetForm(); sheetIn($('#modal'));
 }
 function renderAssetForm() {
-  const m = $('#modal'); const k = AF.kind;
-  const kinds = [['holding', 'Acción / inversión'], ['vault', 'Bóveda'], ['cash', 'Efectivo / saldo']];
-  const accs = S.data.accounts;
+  const m = $('#modal'); const t = AF.type, hold = HOLD_TYPES.includes(t);
+  const accs = S.data.accounts, cur = AF.currency;
+  const names = { stock: 'Ej.: Acciones de Acme', fund: 'Ej.: Fondo de inversión', bond: 'Ej.: TES 2027', property: 'Ej.: Apartamento Chapinero', other: 'Ej.: Obra de arte', vault: 'Ej.: CDT a 12 meses', cash: 'Ej.: Cuenta de ahorros', debt: 'Ej.: Hipoteca' };
+  const curOpts = t === 'debt' ? ['COP', 'USD'] : ['COP', 'USD', ...(t === 'vault' || t === 'cash' ? ['USDC'] : [])];
+  const qtyLabel = t === 'bond' ? 'Cantidad de títulos' : t === 'debt' ? 'Saldo adeudado hoy' : hold ? 'Participaciones' : 'Saldo';
+  const priceLabel = t === 'property' ? 'Valor actual estimado' : t === 'bond' ? 'Precio actual por título' : 'Precio actual por participación';
+  const trmField = copOn() && cur !== 'COP' && t !== 'debt';
   m.innerHTML = `<form class="sheet-in" id="asForm" autocomplete="off" novalidate>
     <div class="sheet-h"><div><h2>Nuevo activo</h2><p>Solo se guarda lo que escribes: nada se completa por ti.</p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
     <div class="sheet-b">
-      <div class="types" role="group">${kinds.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${k === v}">${l}</button>`).join('')}</div>
-      <div class="field"><label>Nombre</label><input class="inp" name="name" maxlength="60" placeholder="${k === 'holding' ? 'Ej.: Acciones de Acme' : k === 'vault' ? 'Ej.: Bóveda COP 11,5 %' : 'Ej.: Efectivo en banco'}"></div>
-      <div class="two"><div class="field"><label>Plataforma</label><select class="inp" name="account_id">${accs.map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join('')}<option value="">Otra…</option></select></div>
-        <div class="field"><label>Moneda</label><select class="inp" name="currency">${['COP', 'USD', ...(k === 'vault' || k === 'cash' ? ['USDC'] : [])].map((c) => `<option ${AF.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div></div>
-      <div class="field" id="newAcc" hidden><label>Nombre de la plataforma</label><input class="inp" name="account_name" maxlength="60"></div>
-      ${k === 'vault' ? `<div class="two"><div class="field"><label>Tasa (% E.A.)</label><input class="inp" name="rate_pct" inputmode="decimal" placeholder="11,5"></div><div class="field"><label>Plazo (días)</label><input class="inp" name="term_days" inputmode="numeric" placeholder="90"></div></div>
+      <div class="types" role="group">${ASSET_TYPES.map(([v, l]) => `<button type="button" data-kind="${v}" aria-pressed="${t === v}">${l}</button>`).join('')}</div>
+      <div class="field"><label>Nombre</label><input class="inp" name="name" maxlength="60" placeholder="${names[t]}"></div>
+      <div class="two"><div class="field"><label>Plataforma o banco</label><select class="inp" name="account_id">${accs.map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join('')}<option value="" ${accs.length ? '' : 'selected'}>Otra…</option></select></div>
+        <div class="field"><label>Moneda</label><select class="inp" name="currency">${curOpts.map((c) => `<option ${cur === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div></div>
+      <div class="field" id="newAcc" ${accs.length ? 'hidden' : ''}><label>Nombre de la plataforma</label><input class="inp" name="account_name" maxlength="60" placeholder="Ej.: Mi banco"></div>
+      ${t === 'vault' ? `<div class="two"><div class="field"><label>Tasa (% E.A.)</label><input class="inp" name="rate_pct" inputmode="decimal" placeholder="11,5"></div><div class="field"><label>Plazo (días)</label><input class="inp" name="term_days" inputmode="numeric" placeholder="90"></div></div>
         <div class="two"><div class="field"><label>Fecha de apertura</label><input class="inp" type="date" name="opened_on" max="${S.data.today}"></div><div class="field"><label>Vencimiento (opcional)</label><input class="inp" type="date" name="matures_on"></div></div>
         <label class="check"><input type="checkbox" name="auto_renew"> Se autorrenueva</label>` : ''}
-      ${k === 'holding' ? `<div class="two"><div class="field"><label>Símbolo en bolsa (opcional)</label><input class="inp" name="symbol" maxlength="12" placeholder="NVDA" style="text-transform:uppercase"></div>
+      ${t === 'stock' || t === 'fund' || t === 'other' ? `<div class="two"><div class="field"><label>Símbolo en bolsa (opcional)</label><input class="inp" name="symbol" maxlength="12" placeholder="NVDA" style="text-transform:uppercase"></div>
         <div class="field"><label>Precio</label><select class="inp" name="quote_mode"><option value="live" ${AF.quote_mode === 'live' ? 'selected' : ''}>Automático (si cotiza)</option><option value="manual" ${AF.quote_mode === 'manual' ? 'selected' : ''}>Manual</option></select></div></div>
-        <div class="field" id="manualPrice" ${AF.quote_mode === 'live' ? 'hidden' : ''}><label>Precio actual por participación</label><input class="inp" name="price" inputmode="decimal" placeholder="0,00"><div class="hint">Lo actualizas tú cuando quieras; queda con fecha.</div></div>
+        <div class="field" id="manualPrice" ${AF.quote_mode === 'live' ? 'hidden' : ''}><label>${priceLabel}</label><input class="inp" name="price" inputmode="decimal" placeholder="0,00"><div class="hint">Lo actualizas tú cuando quieras; queda con fecha.</div></div>
         <div class="hint">Con precio automático verifico que exista una cotización pública fiable; si no, te lo digo y puedes usar precio manual.</div>` : ''}
-      <div class="sub">${k === 'holding' ? 'Posición actual (opcional)' : 'Saldo inicial (opcional)'}</div>
-      <div class="two"><div class="field"><label>${k === 'holding' ? 'Participaciones' : 'Saldo'}</label><input class="inp" name="op_quantity" inputmode="decimal" placeholder="0"></div>
-        ${k === 'holding' ? '<div class="field"><label>Total invertido (en la moneda del activo)</label><input class="inp" name="op_cost" inputmode="decimal" placeholder="0,00"></div>' : '<div class="field"><label>Fecha</label><input class="inp" type="date" name="op_date" max="' + S.data.today + '" value="' + S.data.today + '"></div>'}</div>
-      ${k === 'holding' ? `<div class="two"><div class="field"><label>Fecha de compra</label><input class="inp" type="date" name="op_date" max="${S.data.today}" value="${S.data.today}"></div><div class="field"><label>TRM de compra (opcional)</label><input class="inp" name="op_trm" inputmode="decimal" placeholder="${N2.format(TRM())}"></div></div>` : `<div class="field"><label>TRM de ese día (opcional)</label><input class="inp" name="op_trm" inputmode="decimal" placeholder="${N2.format(TRM())}"></div>`}
+      ${hold && DETAIL_DEFS[t] && t !== 'stock' ? detailInputs(t, {}) : ''}
+      ${t === 'debt' ? detailInputs('debt', {}) : ''}
+      ${t === 'property' || t === 'bond' ? `<div class="two"><div class="field"><label>${priceLabel} (${cur})</label><input class="inp" name="price" inputmode="decimal" placeholder="0"></div><div class="field"><label>Fecha de la valoración</label><input class="inp" type="date" name="price_date" max="${S.data.today}" value="${S.data.today}"></div></div>` : ''}
+      <div class="sub">${t === 'property' ? 'Compra' : t === 'debt' ? 'Saldo adeudado' : hold ? 'Posición actual (opcional)' : 'Saldo inicial (opcional)'}</div>
+      ${t === 'property' ? `<input type="hidden" name="op_quantity" value="1"><div class="two"><div class="field"><label>Precio de compra (${cur})</label><input class="inp" name="op_cost" inputmode="decimal" placeholder="0"></div><div class="field"><label>Fecha de compra</label><input class="inp" type="date" name="op_date" max="${S.data.today}" value="${S.data.today}"></div></div>`
+      : `<div class="two"><div class="field"><label>${qtyLabel}</label><input class="inp" name="op_quantity" inputmode="decimal" placeholder="0"></div>
+        ${hold ? `<div class="field"><label>Total invertido (en la moneda del activo)</label><input class="inp" name="op_cost" inputmode="decimal" placeholder="0,00"></div>` : `<div class="field"><label>Fecha</label><input class="inp" type="date" name="op_date" max="${S.data.today}" value="${S.data.today}"></div>`}</div>
+      ${hold ? `<div class="${trmField ? 'two' : ''}"><div class="field"><label>Fecha de compra</label><input class="inp" type="date" name="op_date" max="${S.data.today}" value="${S.data.today}"></div>${trmField ? `<div class="field"><label>TRM de compra (opcional)</label><input class="inp" name="op_trm" inputmode="decimal" placeholder="${N2.format(TRM())}"></div>` : ''}</div>` : (trmField ? `<div class="field"><label>TRM de ese día (opcional)</label><input class="inp" name="op_trm" inputmode="decimal" placeholder="${N2.format(TRM())}"></div>` : '')}`}
       <div class="preview" id="asErr" hidden></div>
     </div>
     <div class="sheet-f"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" id="asSubmit">Crear activo</button></div></form>`;
   const form = $('#asForm', m);
-  $$('[data-kind]', form).forEach((b) => b.addEventListener('click', () => { AF.kind = b.dataset.kind; AF.currency = AF.kind === 'vault' ? 'USDC' : 'USD'; renderAssetForm(); }));
+  $$('[data-kind]', form).forEach((b) => b.addEventListener('click', () => { AF.type = b.dataset.kind; Object.assign(AF, typeDefaults(AF.type)); renderAssetForm(); }));
   form.elements.account_id.addEventListener('change', (e) => { $('#newAcc', form).hidden = e.target.value !== ''; });
+  form.elements.currency.addEventListener('change', (e) => { AF.currency = e.target.value; renderAssetForm(); });
   form.elements.quote_mode?.addEventListener('change', (e) => { AF.quote_mode = e.target.value; $('#manualPrice', form).hidden = e.target.value === 'live'; });
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); const f = new FormData(form); const g = (n) => f.get(n) ?? '';
-    const err = (t) => { const b = $('#asErr'); b.hidden = false; b.innerHTML = `<span class="err">${esc(t)}</span>`; };
-    const nums = {}; for (const n of ['rate_pct', 'price', 'op_quantity', 'op_cost', 'op_trm']) { const v = parseNum(g(n), { thousandsDot: n === 'op_trm' || (n === 'op_quantity' && g('currency') === 'COP') }); if (v === null) return err('Revisa los números: hay un valor no válido'); nums[n] = v; }
-    const body = { name: g('name'), kind: AF.kind, currency: g('currency'), account_id: g('account_id') || undefined, account_name: g('account_name'), notes: '' };
-    if (AF.kind === 'vault') body.vault = { rate_pct: nums.rate_pct || null, term_days: g('term_days') || null, auto_renew: f.get('auto_renew') === 'on', opened_on: g('opened_on') || null, matures_on: g('matures_on') || null };
-    if (AF.kind === 'holding') { body.symbol = g('symbol'); body.quote_mode = g('quote_mode'); body.price = nums.price; }
-    if (nums.op_quantity) body.opening = { quantity: nums.op_quantity, cost: AF.kind === 'holding' ? nums.op_cost : '', date: g('op_date') || S.data.today, trm: nums.op_trm || null };
+    const err = (msg) => { const b = $('#asErr'); b.hidden = false; b.innerHTML = `<span class="err">${esc(msg)}</span>`; };
+    const nums = {}; for (const n of ['rate_pct', 'price', 'op_quantity', 'op_cost', 'op_trm']) { const v = parseNum(g(n), { thousandsDot: n === 'op_trm' || (['price', 'op_cost'].includes(n) && g('currency') === 'COP') || (n === 'op_quantity' && g('currency') === 'COP' && !hold) }); if (v === null) return err('Revisa los números: hay un valor no válido'); nums[n] = v; }
+    const body = { name: g('name'), kind: hold ? 'holding' : t, currency: g('currency'), account_id: g('account_id') || undefined, account_name: g('account_name'), notes: '' };
+    if (hold) body.subtype = t;
+    if (t === 'vault') body.vault = { rate_pct: nums.rate_pct || null, term_days: g('term_days') || null, auto_renew: f.get('auto_renew') === 'on', opened_on: g('opened_on') || null, matures_on: g('matures_on') || null };
+    if (t === 'stock' || t === 'fund' || t === 'other') { body.symbol = g('symbol'); body.quote_mode = g('quote_mode'); body.price = nums.price; }
+    if (t === 'property' || t === 'bond') { body.quote_mode = 'manual'; body.price = nums.price; body.price_date = g('price_date') || undefined; if (!nums.price) return err('Indica ' + (t === 'property' ? 'el valor actual estimado' : 'el precio actual por título') + ': sin valoración el activo no suma al patrimonio.'); }
+    if (DETAIL_DEFS[t] && t !== 'stock') { const r = readDetail(form, t); if (r.error) return err(r.error); body.detail = r.detail; }
+    if (nums.op_quantity) body.opening = { quantity: nums.op_quantity, cost: hold ? nums.op_cost : '', date: g('op_date') || S.data.today, trm: nums.op_trm || null };
     $('#asSubmit').disabled = true; $('#asSubmit').textContent = 'Verificando…';
     try {
       S.data = await api('POST', '/api/assets', body);
@@ -797,6 +958,9 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.act === 'new-mv') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ asset: t.dataset.asset }); }
   else if (t.dataset.act === 'new-asset') openAssetForm({});
   else if (t.dataset.act === 'install') { hidePopovers(); window.PWA.prompt().then((r) => { if (r === 'manual') toast(window.PWA.help()); else if (r === 'accepted') toast('Instalando la app…'); }); }
+  else if (t.dataset.act === 'pay-debt') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ type: 'traslado', to: t.dataset.asset }); }
+  else if (t.dataset.act === 'debt-more') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ type: 'ingreso', asset: t.dataset.asset }); }
+  else if (t.dataset.act === 'copcost') { hidePopovers(); mutate(() => api('PUT', '/api/settings/cop-cost', { enabled: !copOn() }), copOn() ? 'Costo en pesos desactivado' : 'Costo en pesos activado'); }
   else if (t.dataset.act === 'pwd') { hidePopovers(); openPassword(); }
   else if (t.dataset.act === 'logout') { hidePopovers(); doLogout(); }
   else if (t.hasAttribute('data-close')) sheetOut(t.closest('dialog') || $('#modal'));

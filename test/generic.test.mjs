@@ -69,3 +69,75 @@ test('Bóveda a plazo: vencimiento, recompensa esperada y total', async () => {
   assert.equal(v.maturities.rewards.usd, '8.12'); // 6.09 + 2.03
   assert.equal(a.cost_cop_hist, '1080000');         // 300 × 3.600: el costo histórico no usa la TRM de hoy
 });
+
+test('Inmueble: valor manual en COP, no líquido, agrupado en «Inmuebles»; la valoración queda con su fecha', async () => {
+  const svc = await mk();
+  const apto = await svc.createAsset({ name: 'Apartamento A', kind: 'holding', subtype: 'property', currency: 'COP', account_name: 'Inmuebles', quote_mode: 'manual', price: '400000000',
+    detail: { city: 'Bogotá', zone: 'Zona X', area_m2: '60', property_type: 'Apartamento', rent_monthly: '1800000' }, opening: { quantity: '1', cost: '300000000', date: '2024-01-10' } });
+  let v = svc.view();
+  const a = v.assets[0];
+  assert.equal(a.subtype, 'property'); assert.equal(a.liquidity, 'illiquid'); assert.equal(a.detail.city, 'Bogotá'); assert.equal(a.detail.area_m2, '60');
+  assert.equal(a.value_cop, '400000000'); assert.equal(a.unrealized_native, '100000000');
+  assert.equal(v.totals.illiquid_usd, a.value_usd); assert.equal(v.totals.liquid_usd, '0');
+  assert.deepEqual(v.allocation.map((g) => g.label), ['Inmuebles']);
+  svc.setManualPrice(apto.id, { price: '420000000', note: 'Avalúo comercial', date: '2026-11-01' });
+  v = svc.view();
+  assert.equal(v.assets[0].detail.valued_on, '2026-11-01'); assert.equal(v.assets[0].value_cop, '420000000');
+  assert.throws(() => svc.setManualPrice(apto.id, { price: '1', date: '2099-01-01' }), /inválida/);
+});
+
+test('Liquidez: efectivo y bóvedas son líquidos, un inmueble no; se puede cambiar por activo', async () => {
+  const svc = await mk();
+  await svc.createAsset({ name: 'Caja USD', kind: 'cash', currency: 'USD', account_name: 'Banco', opening: { quantity: '1000', date: '2026-11-20' } });
+  const apto = await svc.createAsset({ name: 'Apto', kind: 'holding', subtype: 'property', currency: 'COP', account_name: 'Inmuebles', quote_mode: 'manual', price: '3500000', opening: { quantity: '1', cost: '3000000', date: '2025-01-01' } });
+  let t = svc.view().totals;
+  assert.equal(t.liquid_usd, '1000'); assert.equal(t.illiquid_usd, '1000'); assert.equal(t.liquid_pct, '0.5');
+  await svc.patchAsset(apto.id, { liquidity: 'liquid' });
+  t = svc.view().totals;
+  assert.equal(t.liquid_usd, '2000'); assert.equal(t.illiquid_usd, '0');
+  await assert.rejects(() => svc.patchAsset(apto.id, { liquidity: 'x' }), /Liquidez/);
+});
+
+test('Bono: vencimiento en la lista de próximos vencimientos y datos del cupón', async () => {
+  const svc = await mk();
+  await svc.createAsset({ name: 'TES 2027', kind: 'holding', subtype: 'bond', currency: 'COP', account_name: 'Corredor', quote_mode: 'manual', price: '1000000',
+    detail: { issuer: 'Gobierno', coupon_rate: '6.25', coupon_freq: 'anual', matures_on: '2027-07-24' }, opening: { quantity: '10', cost: '9800000', date: '2026-06-01' } });
+  const v = svc.view();
+  const b = v.maturities.upcoming.find((x) => x.kind === 'bond');
+  assert.equal(b.matures_on, '2027-07-24'); assert.equal(b.days_left, 236);
+  assert.equal(v.assets[0].detail.coupon_rate, '6.25');
+  assert.equal(v.maturities.undated, 0);
+  assert.deepEqual(v.allocation.map((g) => g.label), ['Renta fija']);
+});
+
+test('Deuda: resta del patrimonio, no cuenta como ganancia ni en la distribución; el pago sale de una cuenta', async () => {
+  const svc = await mk();
+  const cash = await svc.createAsset({ name: 'Cuenta COP', kind: 'cash', currency: 'COP', account_name: 'Banco', opening: { quantity: '50000000', date: '2026-11-20' } });
+  const debt = await svc.createAsset({ name: 'Hipoteca', kind: 'debt', currency: 'COP', account_name: 'Banco', detail: { lender: 'Banco', rate: '12.5' }, opening: { quantity: '100000000', date: '2026-11-20' } });
+  let v = svc.view();
+  const d = v.assets.find((x) => x.id === debt.id);
+  assert.equal(d.value_cop, '-100000000'); assert.equal(d.unrealized_usd, '0'); assert.equal(d.cost_native, '0'); assert.equal(d.liquidity, null);
+  assert.equal(Math.round(Number(v.totals.value_cop)), -50000000);          // 50 M de efectivo − 100 M de deuda (neto)
+  assert.equal(v.totals.has_debts, true);
+  assert.equal(Number(v.totals.debts_usd) > 0, true);
+  assert.equal(v.totals.gain_usd, '0');
+  assert.deepEqual(v.allocation.map((g) => g.label), ['Efectivo y saldos']);
+  svc.addMovement({ type: 'traslado', asset_id: cash.id, to_asset_id: debt.id, amount: '20000000', currency: 'COP', date: '2026-11-25' }); // pago de deuda
+  v = svc.view();
+  assert.equal(v.assets.find((x) => x.id === debt.id).units, '80000000');
+  assert.equal(v.assets.find((x) => x.id === cash.id).units, '30000000');
+  assert.throws(() => svc.addMovement({ type: 'rendimiento', asset_id: debt.id, amount: '1', currency: 'COP' }), /deuda/);
+  assert.throws(() => svc.addMovement({ type: 'traslado', asset_id: debt.id, to_asset_id: cash.id, amount: '1', currency: 'COP' }), /origen/);
+  await assert.rejects(() => svc.createAsset({ name: 'Deuda USDC', kind: 'debt', currency: 'USDC', account_name: 'X' }), /COP o USD/);
+});
+
+test('Ingresos en dólares: no exigen TRM; el costo en pesos queda como no aplicable y la opción se puede apagar', async () => {
+  const svc = await mk();
+  const cash = await svc.createAsset({ name: 'Cuenta USD', kind: 'cash', currency: 'USD', account_name: 'Banco' });
+  svc.addMovement({ type: 'ingreso', asset_id: cash.id, amount: '2500', currency: 'USD', date: '2026-11-25', note: 'Salario' });
+  let v = svc.view();
+  assert.equal(v.totals.value_usd, '2500'); assert.equal(v.totals.cop_hist_complete, false);
+  assert.equal(v.settings?.cop_cost ?? true, true);
+  svc.setCopCost(false);
+  assert.equal(svc.view().settings.cop_cost, false);
+});

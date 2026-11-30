@@ -55,7 +55,7 @@ node scripts/verificar-despliegue.mjs https://tu-app.vercel.app
 Debe terminar en «Todo en orden».
 
 ## 8. Llenar tu patrimonio
-En **Activos → Nuevo activo** crea cada cosa que tienes (efectivo, bóvedas, acciones…) con su saldo inicial y, si lo sabes, la TRM a la que compraste los dólares. Después registra cada movimiento. Lo que no sepas, déjalo «pendiente»: la app nunca inventa cifras.
+En **Activos → Nuevo activo** crea cada cosa que tienes (efectivo, bóvedas o CDT, acciones, fondos, bonos, inmuebles, deudas…) con su saldo inicial y, si lo sabes, la TRM a la que compraste los dólares. Después registra cada movimiento. Lo que no sepas, déjalo «pendiente»: la app nunca inventa cifras.
 
 ## Hazlo con Claude Code
 Abre Claude Code en la carpeta de tu repositorio y pega:
