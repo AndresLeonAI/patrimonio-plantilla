@@ -2,3 +2,6 @@ public/mock-auth.js
 data/
 seed/
 test/
+
+apps/
+.github/

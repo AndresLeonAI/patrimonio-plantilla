@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.apk
+*.aab
+*.keystore
+android/android/
+android/capacitor.config.json

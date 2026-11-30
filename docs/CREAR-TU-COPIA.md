@@ -57,6 +57,9 @@ Debe terminar en «Todo en orden».
 ## 8. Llenar tu patrimonio
 En **Activos → Nuevo activo** crea cada cosa que tienes (efectivo, bóvedas o CDT, acciones, fondos, bonos, inmuebles, deudas…) con su saldo inicial y, si lo sabes, la TRM a la que compraste los dólares. Después registra cada movimiento. Lo que no sepas, déjalo «pendiente»: la app nunca inventa cifras.
 
+## 9. Apps de PC y móvil (opcional)
+La app ya se instala desde el navegador (menú de cuenta → «Instalar la app»). Si prefieres un instalador de Windows y un APK de Android propios, el repositorio trae todo para construirlos con un clic en GitHub Actions: [apps/README.md](../apps/README.md).
+
 ## Hazlo con Claude Code
 Abre Claude Code en la carpeta de tu repositorio y pega:
 

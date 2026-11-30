@@ -1,0 +1,58 @@
+name: Apps (Android y Windows)
+# Construye el APK de Android y el instalador de Windows de TU instancia. Se lanza a mano: Actions → «Apps (Android y Windows)» → Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Dirección HTTPS de tu app (por ejemplo https://tu-app.vercel.app)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pip install pillow
+      - run: node apps/android/construir.mjs
+        env:
+          APP_URL: ${{ inputs.app_url }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Patrimonio-Android
+          path: apps/android/Patrimonio.apk
+          retention-days: 30
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Configurar dirección
+        shell: bash
+        env:
+          APP_URL: ${{ inputs.app_url }}
+        run: |
+          printf '{ "url": "%s", "name": "Patrimonio" }' "$APP_URL" > apps/escritorio/config.json
+      - name: Construir instalador
+        working-directory: apps/escritorio
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Patrimonio-Windows
+          path: apps/escritorio/dist/*.exe
+          retention-days: 30
