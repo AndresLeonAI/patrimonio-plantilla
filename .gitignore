@@ -1,0 +1,12 @@
+# Tus datos y secretos: nunca al repositorio
+data/
+*.log
+.DS_Store
+seed/seed.json
+.env
+.env.*
+!.env.example
+*.pw
+clave-inicial.txt
+.vercel/
+node_modules/

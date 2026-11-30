@@ -1,0 +1,30 @@
+// Iconos SVG en línea (trazo). Se inyectan como HTML propio, nunca con datos del usuario.
+const s = (d, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
+export const ICON = {
+  refresh: s('<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>'),
+  plus: s('<path d="M12 5v14M5 12h14"/>', 'stroke-width="2.2"'),
+  sun: s('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  moon: s('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>'),
+  mark: s('<path d="M3 17l6-7 4 4 8-9"/>', 'stroke-width="2.4"'),
+  x: s('<path d="M6 6l12 12M18 6 6 18"/>', 'stroke-width="2"'),
+  up: '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 2l5 8H1z"/></svg>',
+  down: '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 10 1 2h10z"/></svg>',
+  home: s('<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>'),
+  layers: s('<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'),
+  list: s('<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>', 'stroke-width="2"'),
+  lock: s('<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  shield: s('<path d="M12 3 5 6v6c0 4.5 3 7.4 7 9 4-1.6 7-4.5 7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>'),
+  copy: s('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>'),
+  info: s('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', 'stroke-width="2"'),
+  check: s('<path d="m5 12.5 4.5 4.5L19 7"/>', 'stroke-width="2.2"'),
+  logout: s('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h10"/>'),
+  key: s('<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/>'),
+  in: s('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>'),
+  out: s('<path d="M12 20V8M7 13l5-5 5 5M5 4h14"/>'),
+  buy: s('<path d="M4 8h16l-1.5 11a2 2 0 0 1-2 1.7H7.5a2 2 0 0 1-2-1.7z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>'),
+  sell: s('<path d="M3 12h14M13 6l6 6-6 6"/>'),
+  yield: s('<path d="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.7 4.5 3.3 4.5 1.6 4.5 3.2-2 3-4.5 3-4.5-1.3-4.5-3"/>'),
+  swap: s('<path d="M7 7h12l-3-3M17 17H5l3 3"/>'),
+  seed: s('<path d="M12 21v-8M12 13c0-4 3-7 8-7 0 5-3 8-8 8zM12 13c0-3-2-5-6-5 0 4 2 6 6 6z"/>'),
+};
+export const MV_ICON = { ingreso: ICON.in, retiro: ICON.out, compra: ICON.buy, venta: ICON.sell, rendimiento: ICON.yield, traslado: ICON.swap, apertura: ICON.seed };

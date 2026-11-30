@@ -1,0 +1,12 @@
+{
+  "name": "patrimonio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Patrimonio: tu centro de mando financiero. Privado, cifrado, con precios y dólar en vivo.",
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/"
+  }
+}
