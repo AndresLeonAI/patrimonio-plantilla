@@ -1,4 +1,5 @@
 // Gráficas SVG propias: línea con relleno, referencia, lectura al deslizar; sparkline; anillo de distribución.
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { $ } from './format.js';
 import { gsap, reduced, drawPath, fadeIn } from './motion.js';
 
@@ -119,9 +120,9 @@ export function donut(box, slices, { centerBig = '', centerSmall = '' } = {}) {
   let acc = 0;
   const segs = slices.map((s) => {
     const len = Math.max(0, s.pct * C - gap), off = -acc * C; acc += s.pct;
-    return `<circle class="seg" data-key="${s.key}" cx="100" cy="100" r="${R}" fill="none" stroke="${s.color}" stroke-width="16" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}"/>`;
+    return `<circle class="seg" data-key="${esc(s.key)}" cx="100" cy="100" r="${R}" fill="none" stroke="${s.color}" stroke-width="16" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}"/>`;
   }).join('');
-  box.innerHTML = `<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="${R}" fill="none" stroke="var(--hair)" stroke-width="16"/>${segs}</svg><div class="ctr"><b class="num">${centerBig}</b><small>${centerSmall}</small></div>`;
+  box.innerHTML = `<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="${R}" fill="none" stroke="var(--hair)" stroke-width="16"/>${segs}</svg><div class="ctr"><b class="num">${esc(centerBig)}</b><small>${esc(centerSmall)}</small></div>`;
   if (!reduced()) {
     gsap.fromTo(box.querySelectorAll('.seg'), { opacity: 0, strokeWidth: 4 }, { opacity: 1, strokeWidth: 16, duration: 1, stagger: 0.12, ease: 'expo.out' });
   }

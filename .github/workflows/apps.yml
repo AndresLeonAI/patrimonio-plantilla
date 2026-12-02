@@ -40,19 +40,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Configurar dirección
+      - name: Instalar NSIS
+        run: choco install nsis -y --no-progress
+      - name: Construir instalador
         shell: bash
         env:
           APP_URL: ${{ inputs.app_url }}
-        run: |
-          printf '{ "url": "%s", "name": "Patrimonio" }' "$APP_URL" > apps/escritorio/config.json
-      - name: Construir instalador
-        working-directory: apps/escritorio
-        run: |
-          npm install --no-audit --no-fund
-          npm run dist
+        run: node apps/windows/construir.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Patrimonio-Windows
-          path: apps/escritorio/dist/*.exe
+          path: apps/windows/Patrimonio-Windows.exe
           retention-days: 30

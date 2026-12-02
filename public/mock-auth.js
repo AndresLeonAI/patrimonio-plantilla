@@ -32,7 +32,7 @@ window.fetch = async (input, init = {}) => {
     st.wrong += 1;
     return st.wrong >= 5 ? json({ error: 'Demasiados intentos. Espera un momento.', retry_after: 10 }, 429) : json({ error: 'Código incorrecto' }, 400);
   }
-  if (path === '/api/auth/password' && method === 'POST') { await wait(500); return String(body.password || '').length >= 12 ? json({ ok: true }) : json({ error: 'La contraseña debe tener al menos 12 caracteres.' }, 400); }
+  if (path === '/api/auth/password' && method === 'POST') { await wait(500); return String(body.password || '').length >= 12 && body.current ? json({ ok: true }) : json({ error: 'La contraseña debe tener al menos 12 caracteres.' }, 400); }
   if (path === '/api/auth/logout' && method === 'POST') { st.authed = false; st.aal = null; return json({ ok: true }); }
   if (needs()) return json({ error: 'Sesión requerida', needs: needs() }, 401);
   return real(input, init);

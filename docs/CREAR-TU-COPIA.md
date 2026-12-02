@@ -52,7 +52,9 @@ Abre tu dirección de Vercel → correo + contraseña inicial → escanea el **Q
 ```bash
 node scripts/verificar-despliegue.mjs https://tu-app.vercel.app
 ```
-Debe terminar en «Todo en orden».
+Debe terminar en «Todo en orden». Si añades `CRON_SECRET=<tu secreto>` delante del comando, comprueba también el cron diario.
+
+Comprueba además que nadie con solo la contraseña puede registrar su propio autenticador en tu Supabase: `node --env-file=.env scripts/verificar-mfa.mjs` (usa un usuario temporal que borra al terminar). **Activa tu segundo factor el mismo día** que recibes la contraseña inicial.
 
 ## 8. Llenar tu patrimonio
 En **Activos → Nuevo activo** crea cada cosa que tienes (efectivo, bóvedas o CDT, acciones, fondos, bonos, inmuebles, deudas…) con su saldo inicial y, si lo sabes, la TRM a la que compraste los dólares. Después registra cada movimiento. Lo que no sepas, déjalo «pendiente»: la app nunca inventa cifras.

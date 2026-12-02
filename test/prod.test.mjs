@@ -74,14 +74,14 @@ function fakeSupabase({ password = 'Clave-Correcta-123', code = '123456' } = {})
   return f;
 }
 
-async function boot({ seedDb = true, supa = fakeSupabase() } = {}) {
+async function boot({ seedDb = true, supa = fakeSupabase(), now = () => NOW } = {}) {
   const key = generateKey();
   const env = { SUPABASE_URL: 'https://sb.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: jwt({ role: 'service_role' }), DATA_ENCRYPTION_KEY: key, ADMIN_EMAIL: ADMIN, ADMIN_USER_ID: USER_ID, CRON_SECRET: 'cron-secret-xyz' };
   if (seedDb) {
     const s = migrate(JSON.parse(fs.readFileSync(SEED, 'utf8')), SEED);
     supa.db.rows.set(USER_ID, { version: 1, payload: encrypt(s, parseKey(key), USER_ID), kind: 'user' });
   }
-  const server = http.createServer(createProdHandler({ env, fetchImpl: supa, now: () => NOW }));
+  const server = http.createServer(createProdHandler({ env, fetchImpl: supa, now }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = {};
@@ -137,7 +137,7 @@ test('Sin variables de entorno el servicio no arranca a medias; health no revela
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const h = await (await fetch(base + '/api/health')).json();
-    assert.deepEqual(Object.keys(h).sort(), ['configured', 'cron_ready', 'ok', 'time']); assert.equal(h.configured, false); assert.equal(h.cron_ready, false);
+    assert.deepEqual(Object.keys(h).sort(), ['configured', 'ok', 'time']); assert.equal(h.configured, false);
     const r = await fetch(base + '/api/portfolio'); assert.equal(r.status, 500);
     assert.ok(!(await r.text()).includes('SUPABASE'));
   } finally { server.close(); }
@@ -156,3 +156,102 @@ test('Copia nueva: el primer ingreso con la base vacía crea un patrimonio vací
   } finally { t.close(); }
 });
 
+// ---------- endurecimiento de sesión (datos ficticios: corren en cualquier copia) ----------
+test('Sesión: caduca por inactividad en el servidor, y se renueva si hay actividad', async () => {
+  let T = NOW.getTime();
+  const t = await boot({ seedDb: false, now: () => new Date(T) });
+  try {
+    await fullLogin(t);
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 200);
+    T += 2 * 3600_000;                                   // 2 h sin usar: el token (1 h) venció pero la sesión sigue viva
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 200);
+    T += 9 * 3600_000;                                   // 9 h sin usar: el servidor la cierra aunque el navegador la conserve
+    const r = await t.req('GET', '/api/portfolio');
+    assert.equal(r.status, 401);
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 401);
+  } finally { t.close(); }
+});
+
+test('Sesión: vida máxima de 7 días aunque haya actividad constante', async () => {
+  let T = NOW.getTime();
+  const t = await boot({ seedDb: false, now: () => new Date(T) });
+  try {
+    await fullLogin(t);
+    let alive = true;
+    for (let i = 0; i < 40 && alive; i++) { T += 5 * 3600_000; alive = (await t.req('GET', '/api/portfolio')).status === 200; }
+    assert.equal(alive, false);                          // antes de 40 pasos de 5 h (200 h) tuvo que caer
+    assert.ok(T - NOW.getTime() <= 7 * 86400_000 + 5 * 3600_000);
+  } finally { t.close(); }
+});
+
+test('Sesión: un sello de sesión falsificado se rechaza', async () => {
+  const t = await boot({ seedDb: false });
+  try {
+    await fullLogin(t);
+    t.jar.pat_ls = `${NOW.getTime()}.${NOW.getTime()}.firmafalsa`;
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 401);
+  } finally { t.close(); }
+});
+
+test('Exportar la copia en claro exige un código TOTP actual (POST), no basta una sesión abierta', async () => {
+  const t = await boot({ seedDb: false });
+  try {
+    await fullLogin(t);
+    assert.equal((await t.req('GET', '/api/export')).status, 405);
+    assert.equal((await t.req('POST', '/api/export', {})).status, 400);
+    assert.equal((await t.req('POST', '/api/export', { code: '000000' })).status, 400);
+    const r = await t.req('POST', '/api/export', { code: '123456' });
+    assert.equal(r.status, 200); assert.ok(JSON.parse(r.text).assets);
+  } finally { t.close(); }
+});
+
+test('Segundo factor: con uno ya verificado, un factor sin verificar nunca abre sesión', async () => {
+  const t = await boot({ seedDb: false });
+  try {
+    await fullLogin(t);                                  // deja un factor verificado (fac-0)
+    await t.req('POST', '/api/auth/logout');
+    const intruso = await t.supa('https://sb.test/auth/v1/factors', { method: 'POST', headers: { Authorization: 'Bearer ' + jwt({ sub: USER_ID }) }, body: JSON.stringify({ factor_type: 'totp' }) });
+    const fid = (await intruso.json()).id;               // un autenticador «del atacante», sin verificar
+    await t.req('POST', '/api/auth/login', { email: ADMIN, password: 'Clave-Correcta-123' });
+    const r = await t.req('POST', '/api/auth/mfa/verify', { factor_id: fid, code: '123456' });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /no está verificado/);
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 401);
+  } finally { t.close(); }
+});
+
+test('Sesión: sin el sello (cookie borrada) no hay sesión, aunque los tokens sigan siendo válidos', async () => {
+  const t = await boot({ seedDb: false });
+  try {
+    await fullLogin(t);
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 200);
+    delete t.jar.pat_ls;
+    assert.equal((await t.req('GET', '/api/portfolio')).status, 401);
+  } finally { t.close(); }
+});
+
+test('Ráfaga paralela de códigos TOTP: solo unos pocos llegan a Supabase, el resto recibe 429', async () => {
+  const t = await boot({ seedDb: false });
+  try {
+    await fullLogin(t);
+    await t.req('POST', '/api/auth/logout');
+    await t.req('POST', '/api/auth/login', { email: ADMIN, password: 'Clave-Correcta-123' });
+    const before = t.supa.calls.length;
+    const out = await Promise.all(Array.from({ length: 40 }, () => t.req('POST', '/api/auth/mfa/verify', { factor_id: 'fac-0', code: '000000' })));
+    const verifies = t.supa.calls.slice(before).filter((c) => /\/verify$/.test(c)).length;
+    assert.ok(verifies <= 5, `llegaron ${verifies} intentos a Supabase`);
+    assert.ok(out.filter((r) => r.status === 429).length >= 35);
+  } finally { t.close(); }
+});
+
+test('Export: la ráfaga de códigos también queda contenida', async () => {
+  const t = await boot({ seedDb: false });
+  try {
+    await fullLogin(t);
+    const before = t.supa.calls.length;
+    const out = await Promise.all(Array.from({ length: 30 }, () => t.req('POST', '/api/export', { code: '000000' })));
+    const verifies = t.supa.calls.slice(before).filter((c) => /\/verify$/.test(c)).length;
+    assert.ok(verifies <= 5, `llegaron ${verifies} intentos a Supabase`);
+    assert.ok(out.filter((r) => r.status === 429).length >= 20);
+  } finally { t.close(); }
+});

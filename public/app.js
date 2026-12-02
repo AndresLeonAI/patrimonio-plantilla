@@ -101,11 +101,24 @@ async function refreshNow() {
   } catch (e) { if (!S.gated) toast(e.message, true); }
   S.refreshing = false; updateChrome(); if (!dialogOpen() && S.data) render('update');
 }
+const IDLE_LOCK_MS = 30 * 60_000;
 function start() {
+  S.lastActive = Date.now();
+  if (S.started) { load(); return; }
+  S.started = true;
+  fetch('/descargas/versiones.json', { method: 'HEAD' }).then((r) => { S.hasDl = r.ok; }).catch(() => {});
   load();
   if (!S.timer) S.timer = setInterval(() => { if (!S.gated && !document.hidden) load({ quiet: true }); }, 30000);
   // Al volver a la app (cambiar de pestaña, desbloquear el celular) se actualiza de inmediato, sin esperar el ciclo.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.gated && S.data) load({ quiet: true }); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { S.hiddenAt = Date.now(); return; }
+    // Bloqueo por inactividad: si la app estuvo oculta o sin usarse más de 30 min, se cierra la sesión (hay que volver a entrar).
+    if (!S.gated && S.data && S.hiddenAt && Date.now() - S.hiddenAt > IDLE_LOCK_MS) { S.hiddenAt = 0; doLogout(); return; }
+    S.hiddenAt = 0;
+    if (!S.gated && S.data) load({ quiet: true });
+  });
+  for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, () => { S.lastActive = Date.now(); }, { passive: true });
+  setInterval(() => { if (!S.gated && S.data && !document.hidden && Date.now() - (S.lastActive || Date.now()) > IDLE_LOCK_MS) doLogout(); }, 60_000);
 }
 
 // ---------- marco: barra superior, dock, estado ----------
@@ -171,7 +184,7 @@ function sourcesPopover() {
 }
 function accountMenu() {
   const inst = window.PWA && !window.PWA.standalone() ? `<button data-act="install" role="menuitem">${ICON.plus}Instalar la app (PC y móvil)</button>` : '';
-  return `<div class="who"><b>Propietario</b><small>${esc(S.auth.email || '')}</small></div>${inst}<button data-act="copcost" role="menuitem">${ICON.key}Costo en pesos (TRM de compra): ${copOn() ? 'activado' : 'desactivado'}</button><button data-act="pwd" role="menuitem">${ICON.key}Cambiar contraseña</button><button class="dng" data-act="logout" role="menuitem">${ICON.logout}Cerrar sesión</button>`;
+  return `<div class="who"><b>Propietario</b><small>${esc(S.auth.email || '')}</small></div>${inst}${S.hasDl ? `<button data-act="downloads" role="menuitem">${ICON.plus}Descargar la app (Android · Windows)</button>` : ''}<button data-act="copcost" role="menuitem">${ICON.key}Costo en pesos (TRM de compra): ${copOn() ? 'activado' : 'desactivado'}</button><button data-act="pwd" role="menuitem">${ICON.key}Cambiar contraseña</button><button class="dng" data-act="logout" role="menuitem">${ICON.logout}Cerrar sesión</button>`;
 }
 
 // ---------- historial de precios (Yahoo vía /api/history) ----------
@@ -696,7 +709,7 @@ function mvAmount(m) {
 function pageMovimientos() {
   const d = S.data;
   const filters = [['todos', 'Todos'], ['ingreso', 'Ingresos'], ['compra', 'Compras'], ['venta', 'Ventas'], ['rendimiento', 'Rendimientos'], ['retiro', 'Retiros'], ['traslado', 'Traslados'], ['apertura', 'Saldos iniciales']];
-  const head = `<div class="page-title reveal"><h1>Movimientos</h1><div class="acts"><a class="btn" href="/api/export" download>Descargar copia</a><button class="btn primary" data-act="new-mv">${ICON.plus}Registrar</button></div></div>
+  const head = `<div class="page-title reveal"><h1>Movimientos</h1><div class="acts">${S.auth?.mode === 'prod' ? '<button class="btn" data-act="export">Descargar copia</button>' : '<a class="btn" href="/api/export" download>Descargar copia</a>'}<button class="btn primary" data-act="new-mv">${ICON.plus}Registrar</button></div></div>
     <div class="fbar reveal" role="group"><button class="chip" data-mvview="movimientos" aria-pressed="${S.mvView === 'movimientos'}">Movimientos</button><button class="chip" data-mvview="cambios" aria-pressed="${S.mvView === 'cambios'}">Registro de cambios</button></div>`;
   if (S.mvView === 'cambios') {
     return head + `<div class="table reveal">${d.audit.map((a) => `<div class="audit-row"><span class="muted">${stamp(a.ts)}</span><span><b>${esc(a.action)}</b> <span class="muted">${esc(a.id)}</span></span><code>${esc(auditText(a))}</code></div>`).join('') || '<div class="audit-row">Sin cambios registrados.</div>'}</div>`;
@@ -927,10 +940,29 @@ function openVoid(id) {
   sheetIn(m); $('#vdForm input').focus();
   $('#vdForm').addEventListener('submit', async (e) => { e.preventDefault(); if (await mutate(() => api('POST', `/api/movements/${id}/void`, { reason: new FormData(e.target).get('reason') }), 'Movimiento anulado')) sheetOut(m); });
 }
+function openExport() {
+  const m = $('#modal');
+  m.innerHTML = `<form class="sheet-in" id="exForm" autocomplete="off"><div class="sheet-h"><div><h2>Descargar copia</h2><p>Es una copia en claro de todo tu patrimonio. Confirma con el código de 6 dígitos de tu app de autenticación y guárdala en un lugar seguro.</p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
+    <div class="sheet-b"><div class="field"><label>Código de verificación</label><input class="inp" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\\d{6}" required></div><div class="hint bad" id="exHint" style="margin-top:10px"></div></div>
+    <div class="sheet-f"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" type="submit">Descargar</button></div></form>`;
+  sheetIn(m);
+  $('#exForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); const h = $('#exHint'); h.textContent = '';
+    const code = e.target.code.value.trim();
+    try {
+      const r = await fetch('/api/export', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'patrimonio' }, body: JSON.stringify({ code }) });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); h.textContent = d.error || 'No se pudo descargar la copia.'; return; }
+      const blob = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `patrimonio-${S.data.today}.json`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      toast('Copia descargada. Guárdala en un lugar seguro.'); sheetOut(m);
+    } catch { h.textContent = 'Sin conexión. Inténtalo de nuevo.'; }
+  });
+}
 function openPassword() {
   const m = $('#modal');
   m.innerHTML = `<form class="sheet-in" id="pwForm" autocomplete="off"><div class="sheet-h"><div><h2>Cambiar contraseña</h2><p>Mínimo 12 caracteres. Usa una frase larga y única; no reutilices la de tu correo.</p></div><button type="button" class="icon-btn" data-close aria-label="Cerrar">${ICON.x}</button></div>
-    <div class="sheet-b"><div class="field"><label>Nueva contraseña</label><input class="inp" type="password" name="p1" autocomplete="new-password" minlength="12" required></div>
+    <div class="sheet-b"><div class="field"><label>Contraseña actual</label><input class="inp" type="password" name="p0" autocomplete="current-password" required></div>
+    <div class="field"><label>Nueva contraseña</label><input class="inp" type="password" name="p1" autocomplete="new-password" minlength="12" required></div>
     <div class="field"><label>Repítela</label><input class="inp" type="password" name="p2" autocomplete="new-password" minlength="12" required></div><div class="hint" id="pwHint" style="margin-top:10px"></div></div>
     <div class="sheet-f"><button type="button" class="btn" data-close>Cancelar</button><button class="btn primary" type="submit">Guardar contraseña</button></div></form>`;
   sheetIn(m);
@@ -938,10 +970,11 @@ function openPassword() {
     e.preventDefault(); const f = e.target, h = $('#pwHint'); h.className = 'hint bad';
     if (f.p1.value.length < 12) { h.textContent = 'Debe tener al menos 12 caracteres.'; return; }
     if (f.p1.value !== f.p2.value) { h.textContent = 'Las contraseñas no coinciden.'; return; }
-    const r = await changePassword(f.p1.value);
+    if (!f.p0.value) { h.textContent = 'Escribe tu contraseña actual.'; return; }
+    const r = await changePassword(f.p1.value, f.p0.value);
     if (r.status === 401) return requireLogin(r.data);
     if (!r.ok) { h.textContent = r.data.error || 'No se pudo cambiar la contraseña.'; return; }
-    toast('Contraseña actualizada'); sheetOut(m);
+    toast(r.data.warning || 'Contraseña actualizada. Se cerraron tus otras sesiones.', !!r.data.warning); sheetOut(m);
   });
 }
 
@@ -958,6 +991,8 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.act === 'new-mv') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ asset: t.dataset.asset }); }
   else if (t.dataset.act === 'new-asset') openAssetForm({});
   else if (t.dataset.act === 'install') { hidePopovers(); window.PWA.prompt().then((r) => { if (r === 'manual') toast(window.PWA.help()); else if (r === 'accepted') toast('Instalando la app…'); }); }
+  else if (t.dataset.act === 'export') openExport();
+  else if (t.dataset.act === 'downloads') { hidePopovers(); location.href = '/descargas/'; }
   else if (t.dataset.act === 'pay-debt') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ type: 'traslado', to: t.dataset.asset }); }
   else if (t.dataset.act === 'debt-more') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ type: 'ingreso', asset: t.dataset.asset }); }
   else if (t.dataset.act === 'copcost') { hidePopovers(); mutate(() => api('PUT', '/api/settings/cop-cost', { enabled: !copOn() }), copOn() ? 'Costo en pesos desactivado' : 'Costo en pesos activado'); }
@@ -1000,4 +1035,4 @@ async function boot() {
 }
 window.addEventListener('resize', (() => { let t; return () => { clearTimeout(t); t = setTimeout(() => { if ($('#nav')) updateChrome(true); }, 150); }; })());
 boot();
-window.__S = S; // depuración local
+// (sin window.__S: el estado descifrado no se expone a ningún script de la página)

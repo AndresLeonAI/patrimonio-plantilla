@@ -20,7 +20,7 @@ export const getSession = async () => {
   return r.data;
 };
 export const logout = () => call('POST', '/api/auth/logout');
-export const changePassword = (password) => call('POST', '/api/auth/password', { password });
+export const changePassword = (password, current) => call('POST', '/api/auth/password', { password, current });
 
 /** Caja de 6 dígitos con autoavance, retroceso y pegado. */
 function otp(root, onComplete) {
@@ -76,7 +76,8 @@ export function createGate({ root, onSession }) {
     body().innerHTML = `<h1 id="gt">Bienvenido</h1><p>Accede a tu patrimonio. Solo el propietario puede entrar.</p>
       <form id="fl" novalidate><div class="field"><label for="ge">Correo</label><input class="inp" id="ge" name="email" type="email" autocomplete="username" inputmode="email" required placeholder="tu@correo.com"></div>
       <div class="field"><label for="gp">Contraseña</label><input class="inp" id="gp" name="password" type="password" autocomplete="current-password" required placeholder="••••••••••••"></div>
-      <button class="btn primary block" type="submit">Continuar</button></form>`;
+      <button class="btn primary block" type="submit">Continuar</button></form><p class="muted" id="dlLink" hidden style="margin:18px 0 0;font-size:13px;text-align:center"><a href="/descargas/" style="color:inherit">Descargar la app para Android y Windows</a></p>`;
+    fetch('/descargas/versiones.json', { method: 'HEAD' }).then((r) => { const l = $('#dlLink', root); if (r.ok && l) l.hidden = false; }).catch(() => {});
     const f = $('#fl', root), btn = $('button', f), label = 'Continuar';
     $('#ge', root).focus();
     f.addEventListener('submit', async (e) => {

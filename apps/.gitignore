@@ -5,3 +5,8 @@ dist/
 *.keystore
 android/android/
 android/capacitor.config.json
+
+windows/*.exe
+
+*.jks
+*.keystore

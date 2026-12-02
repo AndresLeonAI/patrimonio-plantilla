@@ -1,5 +1,5 @@
 """Ajusta el proyecto Android generado por Capacitor: sin copias de seguridad ni tráfico sin cifrar, no depurable, ícono y color de la app."""
-import pathlib, re
+import os, pathlib, re
 from PIL import Image, ImageDraw
 
 AQUI = pathlib.Path(__file__).parent
@@ -15,9 +15,22 @@ if 'usesCleartextTraffic' not in m:
     m = m.replace('<application', '<application android:usesCleartextTraffic="false"', 1)
 MANIFEST.write_text(m, encoding='utf-8')
 
+VARS = AQUI / 'android' / 'variables.gradle'
+v = VARS.read_text(encoding='utf-8')
+VARS.write_text(re.sub(r'minSdkVersion\s*=\s*\d+', 'minSdkVersion = 26', v), encoding='utf-8')  # Android 8 o superior
+
 g = GRADLE.read_text(encoding='utf-8')
+firmar = bool(os.environ.get('ANDROID_KEYSTORE') and os.environ.get('ANDROID_KEYSTORE_PASS'))
 if 'debuggable false' not in g:
-    g = re.sub(r'buildTypes\s*\{', 'buildTypes {\n        debug {\n            debuggable false\n        }', g, count=1)
+    firma = ''
+    if firmar:  # firma de publicación con TU clave (variables de entorno; la clave nunca entra al repositorio)
+        firma = ('signingConfigs {\n        release {\n            storeFile file(System.getenv("ANDROID_KEYSTORE"))\n'
+                 '            storePassword System.getenv("ANDROID_KEYSTORE_PASS")\n            keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "patrimonio"\n'
+                 '            keyPassword System.getenv("ANDROID_KEYSTORE_PASS")\n        }\n    }\n    ')
+    g = re.sub(r'buildTypes\s*\{', lambda m: firma + 'buildTypes {\n        debug {\n            debuggable false\n        }', g, count=1)
+    if firmar:  # solo dentro de buildTypes (no en la definición de signingConfigs)
+        i = g.index('buildTypes {')
+        g = g[:i] + re.sub(r'(release\s*\{)', lambda m: m.group(1) + '\n            signingConfig signingConfigs.release', g[i:], count=1)
 GRADLE.write_text(g, encoding='utf-8')
 
 

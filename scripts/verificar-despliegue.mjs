@@ -15,7 +15,12 @@ ok(/max-age=\d+/.test(home.headers.get('strict-transport-security') || ''), 'HST
 ok(home.headers.get('x-frame-options') === 'DENY', 'anti-clickjacking');
 const h = await get('/api/health').then((r) => r.json()).catch(() => null);
 ok(h?.ok === true && h?.configured === true, 'la API está viva y con las variables de acceso configuradas');
-ok(h?.cron_ready === true, h?.cron_ready === true ? 'cron diario configurado' : 'faltan variables del cron diario (SUPABASE_SERVICE_ROLE_KEY, ADMIN_USER_ID o CRON_SECRET)');
+ok(!('cron_ready' in (h || {})), 'el estado público no revela detalles de la configuración');
+// Con tu CRON_SECRET (opcional) se comprueba también que el cron diario está listo: CRON_SECRET=... node scripts/verificar-despliegue.mjs <url>
+if (process.env.CRON_SECRET) {
+  const hh = await get('/api/health', { headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` } }).then((r) => r.json()).catch(() => null);
+  ok(hh?.cron_ready === true, hh?.cron_ready === true ? 'cron diario configurado' : 'faltan variables del cron diario (SUPABASE_SERVICE_ROLE_KEY o ADMIN_USER_ID)');
+}
 ok((await get('/api/portfolio')).status === 401, 'los datos exigen iniciar sesión (401 sin sesión)');
 ok([401, 403].includes((await get('/api/cron/daily')).status), 'el cron no responde sin el secreto');
 ok((await get('/api/portfolio', { method: 'POST', body: '{}' })).status >= 400, 'sin la cabecera de la app, las escrituras se rechazan');
