@@ -343,3 +343,20 @@ select.inp option, select.inp optgroup { background: var(--glass-solid); color: 
 .lq { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; border-top: 1px solid var(--hair); padding-top: 12px; }
 .lq b { display: block; font-weight: 500; } .lq small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; max-width: 28ch; }
 .lq .num { font-size: 18px; font-weight: 500; white-space: nowrap; }
+
+/* Tus plataformas */
+.plats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; margin-top: 20px; }
+.pcard { display: block; text-align: left; width: 100%; cursor: pointer; padding: 26px 28px; transition: transform .25s, border-color .25s; font: inherit; color: inherit; }
+.pcard:hover { transform: translateY(-2px); border-color: var(--line-2, var(--line)); }
+.pcard .ph { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.pcard .pshare { font-size: 12.5px; }
+.pcard .ptot { margin-top: 10px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: clamp(30px, 4.2vw, 42px); font-weight: 500; letter-spacing: -.02em; line-height: 1.1; }
+.pcard .ptot .delta { font-size: 13px; letter-spacing: 0; }
+.pbar { display: flex; gap: 3px; height: 8px; margin: 18px 0 8px; }
+.pbar i { display: block; height: 100%; border-radius: 99px; min-width: 6px; }
+.plist { display: grid; }
+.pit { display: grid; grid-template-columns: 10px 1fr auto; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid var(--hair); }
+.pit:first-child { border-top: 0; }
+.pit .sw { width: 8px; height: 8px; border-radius: 50%; display: block; }
+.pit .t { font-weight: 500; } .pit .t small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; margin-top: 2px; }
+.pit .a { font-weight: 500; text-align: right; }

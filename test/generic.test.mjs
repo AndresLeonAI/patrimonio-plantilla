@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Service } from '../lib/service.mjs';
 import { newState } from '../lib/newstate.mjs';
+import { parseYahoo } from '../lib/market.mjs';
 
 const NOW = new Date('2026-11-30T15:00:00Z');
 const trmRows = [{ valor: '3500.00', unidad: 'COP', vigenciadesde: '2026-11-28T00:00:00.000', vigenciahasta: '2026-12-01T00:00:00.000' }];
@@ -140,4 +141,68 @@ test('Ingresos en dólares: no exigen TRM; el costo en pesos queda como no aplic
   assert.equal(v.settings?.cop_cost ?? true, true);
   svc.setCopCost(false);
   assert.equal(svc.view().settings.cop_cost, false);
+});
+
+test('Compra pagada con una bóveda de costo en pesos conocido: la compra hereda ese costo (no queda «pendiente»)', async () => {
+  const svc = await mk();
+  const v = await svc.createAsset({ name: 'Bóveda X', kind: 'vault', currency: 'USDC', account_name: 'Plataforma', vault: { rate_pct: '8.5', term_days: 90, opened_on: '2026-11-27' }, opening: { quantity: '300', date: '2026-11-27', trm: '3600' } });
+  const btc = await svc.createAsset({ name: 'Cripto', kind: 'holding', subtype: 'other', currency: 'USD', account_name: 'Plataforma', quote_mode: 'manual', price: '1000' });
+  svc.addMovement({ type: 'compra', asset_id: btc.id, quantity: '0.297', price: '1000', fee: '2.97', funding: v.id, date: '2026-11-30' });
+  const w = svc.view();
+  const a = w.assets.find((x) => x.id === btc.id), b = w.assets.find((x) => x.id === v.id);
+  assert.equal(a.cost_native, '299.97');
+  assert.equal(a.cop_hist_complete, true);
+  assert.equal(Number(a.cost_cop_hist).toFixed(2), (299.97 * 3600).toFixed(2));   // 299,97 × 3.600 de la bóveda
+  assert.equal(b.units, '0.03');
+  assert.equal(Number(b.cost_cop_hist).toFixed(2), (0.03 * 3600).toFixed(2));      // el resto conserva su costo
+  // con una TRM explícita en la compra manda la TRM del movimiento, como siempre
+  const c2 = await svc.createAsset({ name: 'Cripto 2', kind: 'holding', subtype: 'other', currency: 'USD', account_name: 'Plataforma', quote_mode: 'manual', price: '10' });
+  svc.addMovement({ type: 'compra', asset_id: c2.id, quantity: '0.00001', price: '1000', funding: v.id, trm: '3700', date: '2026-11-30' });
+  assert.equal(Number(svc.view().assets.find((x) => x.id === c2.id).cost_cop_hist).toFixed(2), (0.01 * 3700).toFixed(2));
+});
+
+test('Criptoactivo: cotiza 24/7 (mercado siempre abierto), se agrupa como «Criptoactivos» y se puede renombrar la plataforma', async () => {
+  const j = { chart: { result: [{ meta: { symbol: 'BTC-USD', currency: 'USD', regularMarketPrice: 54000.5, chartPreviousClose: 55000, instrumentType: 'CRYPTOCURRENCY', fullExchangeName: 'CCC',
+    currentTradingPeriod: { regular: { start: 1, end: 2 } }, regularMarketTime: 1796000000 } }] } };
+  assert.equal(parseYahoo(j, 'BTC-USD', 1796000100).market_open, true);                // aunque el «horario» del instrumento diga otra cosa
+  const svc = await mk();
+  const x = await svc.createAsset({ name: 'Bitcoin', kind: 'holding', subtype: 'other', currency: 'USD', account_name: 'Plataforma', symbol: 'BTC-USD', quote_mode: 'manual', price: '54000', opening: { quantity: '0.00555987', cost: '299.97', date: '2026-11-30' } });
+  await svc.patchAsset(x.id, { subtype: 'crypto' });
+  const v = svc.view();
+  assert.equal(v.assets[0].subtype, 'crypto'); assert.equal(v.assets[0].units, '0.00555987');
+  assert.deepEqual(v.allocation.map((g) => g.label), ['Criptoactivos']);
+  assert.equal(Number(v.assets[0].value_usd).toFixed(2), (0.00555987 * 54000).toFixed(2));
+  await assert.rejects(() => svc.patchAsset(x.id, { subtype: 'nada' }), /inválido/);
+  svc.renameAccount(v.assets[0].account_id, 'Littio');
+  assert.equal(svc.view().assets[0].account, 'Littio');
+  assert.throws(() => svc.renameAccount('NO_EXISTE', 'Littio'), /no existe/);
+});
+
+test('Retirar un activo que no era del dueño: exige anular sus movimientos, no cuenta y deja rastro', async () => {
+  const svc = await mk();
+  const x = await svc.createAsset({ name: 'Ajeno', kind: 'holding', subtype: 'other', currency: 'USDC', account_name: 'Otra', quote_mode: 'manual', price: '100', opening: { quantity: '1', cost: '99', date: '2026-11-30' } });
+  assert.equal(svc.view().totals.value_usd, '100');
+  assert.throws(() => svc.archiveAsset(x.id, 'corta'), /Explica/);
+  assert.throws(() => svc.archiveAsset(x.id, 'No es del dueño, es de un amigo'), /sigue vigente/);
+  const apertura = svc.state.movements.find((m) => m.asset_id === x.id);
+  svc.voidMovement(apertura.id, 'No es del dueño: la captura era de un amigo.');
+  svc.archiveAsset(x.id, 'No es del dueño: la captura era de un amigo.');
+  const v = svc.view();
+  assert.equal(v.totals.value_usd, '0'); assert.equal(v.assets.length, 0);
+  assert.deepEqual(v.archived.map((a) => a.name), ['Ajeno']);
+  assert.ok(v.audit.some((a) => a.action === 'activo.retirar'));
+  assert.throws(() => svc.addMovement({ type: 'compra', asset_id: x.id, quantity: '1', price: '1', date: '2026-11-30' }), /no cuenta/);
+  assert.throws(() => svc.archiveAsset(x.id, 'Intento repetido de retirar'), /ya está retirado/);
+});
+
+test('Bóveda o cuenta sin saldo: queda marcada como cerrada y no ensucia la distribución ni las plataformas', async () => {
+  const svc = await mk();
+  const a = await svc.createAsset({ name: 'Bóveda A', kind: 'vault', currency: 'USDC', account_name: 'Plataforma', vault: { rate_pct: '8.5', term_days: 90, opened_on: '2026-11-27' }, opening: { quantity: '100', date: '2026-11-27', trm: '3600' } });
+  await svc.createAsset({ name: 'Bóveda B', kind: 'vault', currency: 'USDC', account_name: 'Plataforma', vault: { rate_pct: '8.5', term_days: 90, opened_on: '2026-11-27' }, opening: { quantity: '50', date: '2026-11-27', trm: '3600' } });
+  svc.addMovement({ type: 'retiro', asset_id: a.id, amount: '100', currency: 'USDC', date: '2026-11-30' });
+  const v = svc.view();
+  assert.equal(v.assets.find((x) => x.id === a.id).closed, true);
+  assert.equal(v.assets.filter((x) => x.closed).length, 1);
+  assert.equal(v.allocation[0].count, 1);                                   // «1 bóveda», no 2
+  assert.equal(v.platforms.length, 1); assert.equal(v.maturities.upcoming.length, 1);
 });

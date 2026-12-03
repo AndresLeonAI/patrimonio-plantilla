@@ -7,7 +7,7 @@ import { createGate, getSession, logout, changePassword } from './ui/auth.js';
 
 // ---------- estado ----------
 const S = {
-  data: null, tab: lsGet('pat.tab') || 'resumen', cur: lsGet('pat.cur') || null, range: 'todo', mvFilter: 'todos', mvView: 'movimientos',
+  data: null, tab: lsGet('pat.tab') || 'resumen', cur: lsGet('pat.cur') || null, range: 'todo', mvFilter: 'todos', mvView: 'movimientos', plat: '',
   refreshing: false, loadError: null, auth: { mode: 'local', email: null }, gated: false, pxRange: lsGet('pat.px') || '3M', timer: null,
 };
 const TABS = [['resumen', 'Resumen', ICON.home], ['activos', 'Activos', ICON.layers], ['movimientos', 'Movimientos', ICON.list]];
@@ -27,11 +27,13 @@ const units = (a) => {
   if (a.kind === 'holding') return N9.format(n);
   return a.currency === 'COP' ? `$ ${N0.format(n)}` : `${N6.format(n)} ${a.currency}`;
 };
-const assetById = (id) => [...S.data.assets, ...S.data.excluded].find((a) => a.id === id);
+const assetById = (id) => [...S.data.assets, ...S.data.excluded, ...(S.data.archived || [])].find((a) => a.id === id);
 const subOf = (a) => a.subtype || 'stock';
-const holdings = () => S.data.assets.filter((a) => a.kind === 'holding' && subOf(a) === 'stock');   // acciones con precio de mercado
+const isClosed = (a) => !!a.closed;   // bóveda o cuenta vaciada: se oculta (el historial se conserva)
+const isMkt = (a) => ['stock', 'crypto'].includes(subOf(a));   // con precio de mercado en vivo: acciones y criptoactivos
+const holdings = () => S.data.assets.filter((a) => a.kind === 'holding' && isMkt(a));
 const priced = () => S.data.assets.filter((a) => a.kind === 'holding');                              // todo lo que tiene precio (acciones, fondos, bonos, inmuebles…)
-const othersOf = (sub) => S.data.assets.filter((a) => a.kind === 'holding' && subOf(a) === sub);
+const othersOf = (sub) => S.data.assets.filter((a) => a.kind === 'holding' && subOf(a) === sub && (!S.plat || a.account_id === S.plat));
 const debtsList = () => S.data.assets.filter((a) => a.kind === 'debt');
 const copOn = () => S.data.settings?.cop_cost !== false;   // costo histórico en pesos con la TRM de compra (se apaga si los ingresos son en dólares)
 const natf = (a, v, plus) => (a.currency === 'COP' ? cop(Number(v), plus) : usd(Number(v), plus));   // formato en la moneda propia del activo
@@ -264,17 +266,17 @@ function pageResumen() {
     <div class="kpis">
       <div class="kpi"><div class="k">Capital invertido</div><div class="v">${cnt('k1', Number(t.cost_usd))}</div><div class="s">${S.cur === 'COP' ? 'Convertido a la TRM de hoy' : 'Lo que has puesto'}</div></div>
       <div class="kpi"><div class="k">Ganancia o pérdida</div><div class="v ${gcls(gain)}">${cnt('k2', gain, { plus: true })}</div><div class="s">${pctf(t.gain_pct == null ? null : Number(t.gain_pct))} sobre el capital${Number(t.realized_usd) ? ' · incluye realizada' : ''}</div></div>
-      <div class="kpi"><div class="k">Variación de hoy</div><div class="v ${hasLive ? gcls(dayc) : ''}">${hasLive ? cnt('k3', dayc, { plus: true }) : '—'}</div><div class="s">${hasLive ? `${pctf(t.day_change_pct == null ? null : Number(t.day_change_pct))} en acciones` : 'Sin precio en vivo'}</div></div>
+      <div class="kpi"><div class="k">Variación de hoy</div><div class="v ${hasLive ? gcls(dayc) : ''}">${hasLive ? cnt('k3', dayc, { plus: true }) : '—'}</div><div class="s">${hasLive ? `${pctf(t.day_change_pct == null ? null : Number(t.day_change_pct))} en el mercado` : 'Sin precio en vivo'}</div></div>
     </div>
   </section>
+  ${platformCards()}
   <div class="grid">
     ${liquidityCard()}
     <section class="card reveal span-5"><h2>Distribución</h2>${distribution()}</section>
-    <section class="card reveal span-7"><h2>Acciones en el mercado <span class="aside">${hasLive ? 'En vivo' : ''}</span></h2>${marketList()}</section>
-    <section class="card reveal span-6"><h2>Dónde está tu dinero</h2>${platformList()}</section>
-    <section class="card reveal span-6"><h2>Próximos vencimientos</h2>${maturityList()}</section>
+    <section class="card reveal span-7"><h2>Mercado en vivo <span class="aside">${hasLive ? 'En vivo' : ''}</span></h2>${marketList()}</section>
+    <section class="card reveal span-12"><h2>Próximos vencimientos</h2>${maturityList()}</section>
   </div>
-  <p class="foot reveal">Datos guardados de forma privada. Precios: Yahoo Finance (${esc(statusInfo().text.toLowerCase())}). TRM: ${esc(fx.source || '')}${fx.fetched_at ? ` · consultada ${stamp(fx.fetched_at)}` : ''}. ${d.meta.source_document?.document_date ? `Corte inicial: documento del ${when(d.meta.source_document.document_date)}. ` : ''}Las bóvedas se valoran a 1 USDC = 1 USD.</p>`;
+  <p class="foot reveal">Datos guardados de forma privada. Precios: Yahoo Finance (${esc(statusInfo().text.toLowerCase())}). TRM: ${esc(fx.source || '')}${fx.fetched_at ? ` · consultada ${stamp(fx.fetched_at)}` : ''}. ${d.snapshots.length ? `Seguimiento desde el ${when(d.snapshots[0].date)}. ` : ''}Las bóvedas se valoran a 1 USDC = 1 USD.</p>`;
 }
 function postResumen(mode) {
   const d = S.data, a = d.allocation;
@@ -321,7 +323,7 @@ function platformList() {
   return `<div class="rows">${p.map((x, i) => `<div class="row"><i class="sw" style="background:${COLORS[i % COLORS.length]}"></i><div class="t">${esc(x.label)}</div><div class="a num">${money(Number(x.value_usd))}<small>${pctf(Number(x.pct), false)}</small></div><div class="bar"><i style="width:${Math.max(2, Number(x.pct) * 100)}%"></i></div></div>`).join('')}</div>`;
 }
 function marketList() {
-  const hs = holdings(); if (!hs.length) return '<p class="empty">Sin acciones registradas.</p>';
+  const hs = holdings(); if (!hs.length) return '<p class="empty">Sin acciones ni criptoactivos registrados.</p>';
   return hs.map((a) => {
     const q = a.quote || {}; const price = a.price != null ? usd(Number(a.price)) : '—';
     const day = q.kind === 'live' && q.prev_close != null ? (Number(a.price) - Number(q.prev_close)) / Number(q.prev_close) : null;
@@ -344,14 +346,58 @@ function rewardsSummary(m) {
 }
 function maturityList() {
   const m = S.data.maturities;
-  const items = m.upcoming.slice(0, 6).map((v) => {
+  const groups = new Map();
+  for (const v of m.upcoming) {   // una fila por fecha de vencimiento: «5 bóvedas vencen el …»
+    const key = `${v.matures_on}|${v.currency}|${v.kind || 'vault'}`;
+    const g = groups.get(key) || { ...v, n: 0, units: 0, reward: 0, hasReward: false, ids: [] };
+    g.n++; g.units += Number(v.units); g.ids.push(v.id);
+    if (v.reward != null) { g.reward += Number(v.reward); g.hasReward = true; }
+    groups.set(key, g);
+  }
+  const items = [...groups.values()].slice(0, 6).map((v) => {
     const soon = v.days_left <= 14, term = Number(assetById(v.id)?.vault?.term_days) || 0;
     const frac = term ? Math.min(1, Math.max(0, 1 - v.days_left / term)) : 0.5, C = 2 * Math.PI * 17;
     const txt = v.overdue ? 'Vencida' : v.days_left === 0 ? 'Vence hoy' : `en ${v.days_left} ${v.days_left === 1 ? 'día' : 'días'}`;
-    return `<div class="vrow"><div class="ring"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="var(--hair)" stroke-width="4"/><circle cx="22" cy="22" r="17" fill="none" stroke="${soon ? 'var(--warn)' : 'var(--c2)'}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(C * frac).toFixed(1)} ${C.toFixed(1)}"/></svg><b>${v.days_left}</b></div><div><b>${esc(v.name)}</b><div class="muted" style="font-size:12.5px">${when(v.matures_on)}${v.auto_renew ? ' · autorrenueva' : ''}</div></div><div class="num" style="text-align:right"><span class="${soon ? 'warn' : ''}">${txt}</span><div class="muted" style="font-size:12.5px">${N2.format(Number(v.units))} ${v.currency}</div>${v.reward != null ? `<div class="pos" style="font-size:12.5px">+${N2.format(Number(v.reward))} ${v.currency} al vencer</div>` : ''}</div></div>`;
+    const title = v.n > 1 ? `${v.n} ${v.kind === 'bond' ? 'bonos' : 'bóvedas'}` : v.name;
+    return `<div class="vrow"><div class="ring"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="var(--hair)" stroke-width="4"/><circle cx="22" cy="22" r="17" fill="none" stroke="${soon ? 'var(--warn)' : 'var(--c2)'}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(C * frac).toFixed(1)} ${C.toFixed(1)}"/></svg><b>${v.days_left}</b></div><div><b>${esc(title)}</b><div class="muted" style="font-size:12.5px">${when(v.matures_on)}${v.auto_renew ? ' · autorrenueva' : ''}</div></div><div class="num" style="text-align:right"><span class="${soon ? 'warn' : ''}">${txt}</span><div class="muted" style="font-size:12.5px">${N2.format(v.units)} ${v.currency}</div>${v.hasReward ? `<div class="pos" style="font-size:12.5px">+${N2.format(v.reward)} ${v.currency} al vencer</div>` : ''}</div></div>`;
   }).join('');
   const undated = m.undated ? `<div class="empty" style="margin-top:${items ? 16 : 0}px">${m.undated === m.vault_count ? `Las ${m.vault_count} bóvedas aún no tienen fecha de apertura ni vencimiento. Agrégalas y la app calcula el vencimiento y la renovación.` : `${m.undated} bóveda(s) sin fecha de apertura.`}<br><button class="btn small" data-tab="activos" data-focus="vaults">Completar fechas</button></div>` : '';
   return rewardsSummary(m) + items + undated || '<p class="empty">No hay bóvedas registradas.</p>';
+}
+
+/** «Tus plataformas»: cuánto dinero hay en cada una (Littio, ARQ…) y de qué está hecho, en vivo. */
+function platformCards() {
+  const d = S.data, total = Number(d.totals.assets_usd ?? d.totals.value_usd) || 0, by = new Map();
+  for (const a of d.assets) {
+    if (a.kind === 'debt' || a.value_usd == null || isClosed(a) || !Number(a.value_usd)) continue;
+    const p = by.get(a.account_id) || { id: a.account_id, label: a.account, usd: 0, day: 0, hasDay: false, items: new Map() };
+    by.set(a.account_id, p);
+    const v = Number(a.value_usd); p.usd += v;
+    if (a.day_change_usd != null) { p.day += Number(a.day_change_usd); p.hasDay = true; }
+    const key = a.kind === 'vault' ? 'vault' : a.kind === 'cash' ? 'cash' : isMkt(a) ? a.id : 'sub:' + subOf(a);
+    const it = p.items.get(key) || { label: a.kind === 'vault' ? 'Bóvedas' : a.kind === 'cash' ? 'Efectivo' : isMkt(a) ? a.name : KIND_LABEL[subOf(a)], usd: 0, n: 0, a };
+    it.usd += v; it.n++; p.items.set(key, it);
+  }
+  const cards = [...by.values()].sort((x, y) => y.usd - x.usd);
+  if (!cards.length) return '';
+  const sub = (it) => {
+    const a = it.a;
+    if (a.kind === 'vault') { const r = a.vault?.rate != null ? ' · ' + N1.format(Number(a.vault.rate) * 100).replace(/,0$/, '') + ' % E.A.' : ''; return `${it.n} ${it.n === 1 ? 'bóveda' : 'bóvedas'}${r}`; }
+    if (isMkt(a)) {
+      const q = a.quote || {}, day = q.kind === 'live' && q.prev_close != null && a.price != null ? Number(a.price) / Number(q.prev_close) - 1 : null;
+      const base = subOf(a) === 'crypto' ? ' ' + String(a.symbol || '').split('-')[0] : ' acc.';
+      return `${N9.format(Number(a.units))}${base}${day == null ? '' : ` · <span class="${gcls(day)}">hoy ${pctf(day)}</span>`}`;
+    }
+    return it.n > 1 ? `${it.n} activos` : '';
+  };
+  return `<div class="plats">${cards.map((p) => {
+    const items = [...p.items.values()].sort((x, y) => y.usd - x.usd);
+    return `<button class="card pcard reveal" data-plat="${esc(p.id)}" data-tab="activos" aria-label="Ver activos de ${esc(p.label)}">
+      <div class="ph"><span class="eyebrow">${esc(p.label)}</span><span class="muted pshare">${pctf(total ? p.usd / total : 0, false)} de tu patrimonio</span></div>
+      <div class="ptot">${cnt('pl.' + p.id, p.usd)}${p.hasDay ? `<span class="delta ${gcls(p.day)} sm">${p.day >= 0 ? ICON.up : ICON.down}${money(Math.abs(p.day))}<small>hoy</small></span>` : ''}</div>
+      <div class="pbar" aria-hidden="true">${items.map((it, j) => `<i style="flex:${Math.max(0.5, it.usd)};background:${COLORS[j % COLORS.length]}"></i>`).join('')}</div>
+      <div class="plist">${items.map((it, j) => `<div class="pit"><i class="sw" style="background:${COLORS[j % COLORS.length]}"></i><div class="t">${esc(it.label)}<small>${sub(it)}</small></div><div class="a num">${money(it.usd)}</div></div>`).join('')}</div></button>`;
+  }).join('')}</div>`;
 }
 
 // ---------- ACTIVOS ----------
@@ -378,7 +424,7 @@ function holdCard(a) {
     <div class="gl num ${gcls(gain)}">${gain == null ? 'Sin precio' : `${money(gain, true)} · ${pctf(a.unrealized_pct == null ? null : Number(a.unrealized_pct))} <span class="muted" style="font-weight:400">frente a lo invertido</span>`}</div>
     ${q.symbol ? `<div class="sparkbox" data-spark="${esc(q.symbol)}" data-h="70"></div>` : ''}
     <div class="facts">
-      <div class="fact"><div class="k">Participaciones</div><div class="v num">${N9.format(Number(a.units))}</div></div>
+      <div class="fact"><div class="k">${subOf(a) === 'crypto' ? 'Cantidad' : 'Participaciones'}</div><div class="v num">${N9.format(Number(a.units))}${subOf(a) === 'crypto' ? ' ' + esc(String(a.symbol || '').split('-')[0]) : ''}<small>${esc(a.account)}</small></div></div>
       <div class="fact"><div class="k">Precio actual</div><div class="v num">${a.price != null ? usd(Number(a.price)) : '—'}${day != null ? `<small class="${gcls(day)}">hoy ${pctf(day)}</small>` : ''}</div></div>
       <div class="fact"><div class="k">Precio de compra (prom.)</div><div class="v num">${a.avg_cost != null ? usd(Number(a.avg_cost)) : '—'}<small>costo ÷ participaciones</small></div></div>
       <div class="fact"><div class="k">Inversión inicial</div><div class="v num">${usd(Number(a.cost_native))}<small>${!copOn() ? '' : copCost ? '= ' + cop(Number(a.cost_cop_hist)) + ' (TRM de compra)' : 'TRM de compra pendiente'}</small></div></div>
@@ -407,8 +453,10 @@ function pricedSection(id, title, list, foot = '') {
   return `<div class="sec reveal" id="sec-${id}"><div class="h">${title} <span class="aside num">${money(sumUsd(list))}</span></div><div class="table">${list.map(prow).join('')}</div>${foot ? `<p class="foot">${foot}</p>` : ''}</div>`;
 }
 function pageActivos() {
-  const d = S.data, A = d.assets;
-  const vaults = A.filter((a) => a.kind === 'vault'), cash = A.filter((a) => a.kind === 'cash'), hs = holdings();
+  const d = S.data, inPlat = (a) => !S.plat || a.account_id === S.plat;
+  const all = d.assets.filter(inPlat), closed = all.filter(isClosed), A = all.filter((a) => !isClosed(a));
+  const vaults = A.filter((a) => a.kind === 'vault'), cash = A.filter((a) => a.kind === 'cash'), hs = holdings().filter(inPlat);
+  const plats = d.platforms.length > 1 ? `<div class="fbar reveal" role="group" aria-label="Plataforma"><button class="chip" data-plat="" aria-pressed="${!S.plat}">Todas</button>${d.platforms.map((p) => `<button class="chip" data-plat="${esc(p.id)}" aria-pressed="${S.plat === p.id}">${esc(p.label)}</button>`).join('')}</div>` : '';
   const vSum = sumUsd(vaults), cSum = sumUsd(cash);
   const vaultCopNow = vaults.reduce((s, v) => s + Number(v.value_cop || 0), 0);
   const copHist = vaults.length && vaults.every((v) => v.cop_hist_complete) ? vaults.reduce((s, v) => s + Number(v.cost_cop_hist), 0) : null;
@@ -424,17 +472,19 @@ function pageActivos() {
   };
   return `
   <div class="page-title reveal"><h1>Activos</h1><div class="acts"><button class="btn" data-act="new-asset">${ICON.plus}Nuevo activo</button><button class="btn primary" data-act="new-mv">${ICON.plus}Registrar movimiento</button></div></div>
-  <div class="sec"><div class="h">Acciones e inversiones <span class="aside num">${money(sumUsd(hs))}</span></div>
+  ${plats}
+  <div class="sec"><div class="h">Mercado: acciones y cripto <span class="aside num">${money(sumUsd(hs))}</span></div>
     ${hs.length ? `<div class="cards">${hs.map(holdCard).join('')}</div>` : '<div class="card empty reveal">Sin acciones. Usa «Nuevo activo» para registrar una (también fondos, bonos, inmuebles u otra inversión con valor manual).</div>'}
     <p class="foot">«Precio de compra» es el costo total invertido dividido entre las participaciones.</p></div>
   ${pricedSection('fondos', 'Fondos', othersOf('fund'))}${pricedSection('bonos', 'Renta fija: bonos y TES', othersOf('bond'), 'Los CDT y depósitos a plazo se registran como bóvedas (tasa, plazo y vencimiento).')}${pricedSection('inmuebles', 'Inmuebles', othersOf('property'), 'El valor de un inmueble es una valoración que tú actualizas (avalúo, catastral o estimación); queda con su fecha.')}${pricedSection('otros', 'Otros activos', othersOf('other'))}
   <div class="sec reveal" id="sec-vaults"><div class="h">Bóvedas <span class="aside num">${money(vSum)}</span></div>
     <div class="stripe"><div><small>Capital registrado</small><b class="num">${money(sumUsd(vaults, 'cost_usd'))}</b></div>${copOn() ? `<div><small>Costo histórico en COP${copHist != null ? ` · TRM de compra ${N2.format(copHist / sumUsd(vaults, 'cost_usd'))}` : ''}</small><b class="num">${copHist != null ? cop(copHist) : '<span class="warn">pendiente</span>'}</b></div><div><small>Hoy en COP (${d.fx.valuation?.source === 'live' ? 'dólar en vivo' : 'TRM'} ${N2.format(TRM())})</small><b class="num">${cop(vaultCopNow)}</b></div><div><small>Efecto de la TRM en pesos</small><b class="num ${copHist != null ? gcls(vaultCopNow - copHist) : ''}">${copHist != null ? cop(vaultCopNow - copHist, true) : '<span class="warn">pendiente</span>'}</b></div>` : ''}<div><small>Rendimiento acumulado</small><b class="num ${gcls(sumUsd(vaults, 'unrealized_usd'))}">${money(sumUsd(vaults, 'unrealized_usd'), true)}</b></div><div><small>Recompensas esperadas al vencer (total)</small><b class="num pos">${d.maturities.rewards?.count ? money(Number(d.maturities.rewards.usd), true) : '—'}</b></div></div>
     <div class="table"><div class="tr vlt head"><div>Bóveda</div><div>Saldo</div><div class="hide-m">Tasa</div><div class="hide-m">Plazo</div><div>Vence</div><div>Recompensa esperada</div><div class="r">Valor</div></div>${vaults.map(vrow).join('') || '<div class="tr simple"><div class="empty">Sin bóvedas.</div></div>'}</div></div>
-  <div class="sec reveal"><div class="h">Efectivo y saldos <span class="aside num">${money(cSum)}</span></div>
+  ${cash.length ? `  <div class="sec reveal"><div class="h">Efectivo y saldos <span class="aside num">${money(cSum)}</span></div>
     <div class="table">${cash.map((a) => `<button class="tr simple" data-open-asset="${a.id}"><div><b>${esc(a.name)}</b><small>${esc(a.account)}</small></div><div class="num">${a.currency === 'USD' ? usd(Number(a.units)) : units(a)}</div><div class="r num">${showVal(a)}</div></button>`).join('') || '<div class="tr simple"><div class="empty">Sin saldos.</div></div>'}</div>
-    <p class="foot">Aquí van tus saldos en efectivo, por plataforma o banco. Registra un ingreso para asignar dinero a una plataforma.</p></div>
+    <p class="foot">Aquí van tus saldos en efectivo, por plataforma o banco. Registra un ingreso para asignar dinero a una plataforma.</p></div>` : ''}
   ${debtsList().length ? `<div class="sec reveal" id="sec-deudas"><div class="h">Deudas <span class="aside num neg">${money(sumUsd(debtsList()))}</span></div><div class="table">${debtsList().map(drow).join('')}</div><p class="foot">Las deudas restan de tu patrimonio. Registra los pagos con «Registrar pago» dentro de cada deuda.</p></div>` : ''}
+  ${closed.length ? `<details class="sec reveal fold"><summary class="h">Sin saldo <span class="aside muted">${closed.length} ${closed.length === 1 ? 'cerrada' : 'cerradas'}</span></summary><div class="table">${closed.map((a) => `<button class="tr simple" data-open-asset="${a.id}" style="opacity:.7"><div><b>${esc(a.name)}</b><small>${esc(a.account)} · cerrada</small></div><div class="num">${units(a)}</div><div class="r"><span class="pill">Sin saldo</span></div></button>`).join('')}</div></details>` : ''}
   ${d.excluded.length ? `<details class="sec reveal fold"><summary class="h">Fondos de terceros <span class="aside muted">No cuentan en tu patrimonio</span></summary><div class="table">${d.excluded.map((a) => `<div class="tr simple" style="opacity:.75"><div><b>${esc(a.name)}</b><small>${esc(a.notes || '')}</small></div><div class="num">${N2.format(Number(a.ref_balance))} ${a.currency}<small>${a.vault?.rate != null ? N1.format(Number(a.vault.rate) * 100).replace(/,0$/, '') + ' % E.A. · ' + a.vault.term_days + ' días' : ''}</small></div><div class="r"><span class="pill">Excluido</span></div></div>`).join('')}</div></details>` : ''}`;
 }
 
@@ -467,7 +517,7 @@ function readDetail(form, key, prefix = 'd_') {
   }
   return { detail: out };
 }
-const KIND_LABEL = { stock: 'Acción / inversión', fund: 'Fondo', bond: 'Bono / TES', property: 'Inmueble', other: 'Otro activo' };
+const KIND_LABEL = { stock: 'Acción / inversión', crypto: 'Criptoactivo', fund: 'Fondo', bond: 'Bono / TES', property: 'Inmueble', other: 'Otro activo' };
 const kindLabel = (a) => (a.kind === 'holding' ? KIND_LABEL[subOf(a)] : a.kind === 'vault' ? 'Bóveda' : a.kind === 'debt' ? 'Deuda' : 'Efectivo');
 function pricedBody(a) {
   const d = a.detail || {}, sub = subOf(a), gain = a.unrealized_native != null ? Number(a.unrealized_native) : null, prop = sub === 'property';
@@ -533,7 +583,7 @@ function openAsset(id) {
   const movs = S.data.movements.filter((m) => !m.void && (m.asset_id === id || m.to_asset_id === id || m.funding === id || m.destination === id)).slice(0, 8);
   const gain = a.unrealized_usd != null ? Number(a.unrealized_usd) : null;
   let body = '';
-  if (a.kind === 'holding' && subOf(a) === 'stock') {
+  if (a.kind === 'holding' && isMkt(a)) {
     const q = a.quote || {};
     const copCost = a.cop_hist_complete && a.cost_cop_hist != null;
     body = `
@@ -543,7 +593,7 @@ function openAsset(id) {
       <div class="chart" id="pxChart" style="margin:10px -6px 0"><div class="chart-load">Cargando historial de precios…</div></div>
       <div class="readout" id="pxRead"></div>
       <dl class="dl" style="margin-top:26px">
-        <dt>Participaciones</dt><dd class="num">${N9.format(Number(a.units))}</dd>
+        <dt>${subOf(a) === 'crypto' ? 'Cantidad' : 'Participaciones'}</dt><dd class="num">${N9.format(Number(a.units))}${subOf(a) === 'crypto' ? ' ' + esc(String(a.symbol || '').split('-')[0]) : ''} <span class="muted">· en ${esc(a.account)}</span></dd>
         <dt>Precio de compra (promedio)</dt><dd class="num">${a.avg_cost != null ? usd(Number(a.avg_cost), false, 4) : '—'}</dd>
         <dt>Inversión inicial</dt><dd class="num">${usd(Number(a.cost_native))}</dd>
         <dt>Precio actual</dt><dd class="num">${a.price != null ? usd(Number(a.price), false, 4) : '—'} ${pill(a)}</dd>
@@ -615,20 +665,20 @@ function openAsset(id) {
     if (await mutate(() => api('PATCH', `/api/assets/${id}`, { vault }), 'Condiciones guardadas')) openAsset(id);
   });
   $$('[data-mode]', dr).forEach((b) => b.addEventListener('click', () => modeBox(a, b.dataset.mode)));
-  if (a.kind === 'holding' && subOf(a) !== 'stock') {
+  if (a.kind === 'holding' && !isMkt(a)) {
     $$('[data-liq]', dr).forEach((b) => b.addEventListener('click', async () => { if (await mutate(() => api('PATCH', `/api/assets/${id}`, { liquidity: b.dataset.liq }), 'Liquidez actualizada')) openAsset(id); }));
     $('#valForm', dr)?.addEventListener('submit', async (e) => {
       e.preventDefault(); const f = new FormData(e.target); const price = parseNum(f.get('price'), { thousandsDot: a.currency === 'COP' }); if (!price) return toast('Escribe un valor válido', true);
       if (await mutate(() => api('POST', `/api/assets/${id}/price`, { price, note: f.get('note'), date: f.get('date') || undefined }), 'Valoración guardada')) openAsset(id);
     });
   }
-  if ((a.kind === 'holding' && subOf(a) !== 'stock') || a.kind === 'debt') {
+  if ((a.kind === 'holding' && !isMkt(a)) || a.kind === 'debt') {
     $('#detailForm', dr)?.addEventListener('submit', async (e) => {
       e.preventDefault(); const r = readDetail(e.target, detailKey(a)); if (r.error) return toast(r.error, true);
       if (await mutate(() => api('PATCH', `/api/assets/${id}`, { detail: r.detail }), 'Datos guardados')) openAsset(id);
     });
   }
-  if (a.kind === 'holding' && subOf(a) === 'stock') {
+  if (a.kind === 'holding' && isMkt(a)) {
     modeBox(a, a.quote?.mode, true);
     $$('[data-pxr]', dr).forEach((b) => b.addEventListener('click', () => { S.pxRange = b.dataset.pxr; lsSet('pat.px', S.pxRange); $$('[data-pxr]', dr).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); pxChart(a); }));
     pxChart(a);
@@ -738,7 +788,7 @@ function auditText(a) {
 
 // ---------- formulario de movimiento ----------
 let MF = null;
-const moneyAssets = () => S.data.assets.filter((a) => a.kind === 'cash' || a.kind === 'vault');
+const moneyAssets = () => S.data.assets.filter((a) => (a.kind === 'cash' || a.kind === 'vault') && !isClosed(a));
 function optionsFor(list, sel, extra = '') {
   const by = {}; list.forEach((a) => (by[a.account] ||= []).push(a));
   return Object.entries(by).map(([acc, xs]) => `<optgroup label="${esc(acc)}">${xs.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)} · ${a.currency}${a.kind === 'debt' ? ' · deuda' : ''}</option>`).join('')}</optgroup>`).join('') + extra;
@@ -853,9 +903,9 @@ async function submitMovement(e) {
 
 // ---------- formulario de activo nuevo ----------
 let AF = null;
-const ASSET_TYPES = [['stock', 'Acción / ETF'], ['fund', 'Fondo'], ['bond', 'Bono / TES'], ['property', 'Inmueble'], ['other', 'Otro activo'], ['vault', 'Bóveda / CDT'], ['cash', 'Efectivo / saldo'], ['debt', 'Deuda']];
-const HOLD_TYPES = ['stock', 'fund', 'bond', 'property', 'other'];
-const typeDefaults = (t) => ({ currency: ['property', 'bond', 'debt'].includes(t) ? 'COP' : t === 'vault' ? 'USDC' : 'USD', quote_mode: t === 'stock' ? 'live' : 'manual' });
+const ASSET_TYPES = [['stock', 'Acción / ETF'], ['crypto', 'Cripto'], ['fund', 'Fondo'], ['bond', 'Bono / TES'], ['property', 'Inmueble'], ['other', 'Otro activo'], ['vault', 'Bóveda / CDT'], ['cash', 'Efectivo / saldo'], ['debt', 'Deuda']];
+const HOLD_TYPES = ['stock', 'crypto', 'fund', 'bond', 'property', 'other'];
+const typeDefaults = (t) => ({ currency: ['property', 'bond', 'debt'].includes(t) ? 'COP' : t === 'vault' ? 'USDC' : 'USD', quote_mode: t === 'stock' || t === 'crypto' ? 'live' : 'manual' });
 function openAssetForm(opts = {}) {
   const t = !opts.kind || opts.kind === 'holding' ? 'stock' : opts.kind;
   AF = { type: t, returnToMovement: !!opts.returnToMovement, ...typeDefaults(t) };
@@ -864,9 +914,9 @@ function openAssetForm(opts = {}) {
 function renderAssetForm() {
   const m = $('#modal'); const t = AF.type, hold = HOLD_TYPES.includes(t);
   const accs = S.data.accounts, cur = AF.currency;
-  const names = { stock: 'Ej.: Acciones de Acme', fund: 'Ej.: Fondo de inversión', bond: 'Ej.: TES 2027', property: 'Ej.: Apartamento Chapinero', other: 'Ej.: Obra de arte', vault: 'Ej.: CDT a 12 meses', cash: 'Ej.: Cuenta de ahorros', debt: 'Ej.: Hipoteca' };
+  const names = { stock: 'Ej.: Acciones de Acme', crypto: 'Ej.: Bitcoin', fund: 'Ej.: Fondo de inversión', bond: 'Ej.: TES 2027', property: 'Ej.: Apartamento Chapinero', other: 'Ej.: Obra de arte', vault: 'Ej.: CDT a 12 meses', cash: 'Ej.: Cuenta de ahorros', debt: 'Ej.: Hipoteca' };
   const curOpts = t === 'debt' ? ['COP', 'USD'] : ['COP', 'USD', ...(t === 'vault' || t === 'cash' ? ['USDC'] : [])];
-  const qtyLabel = t === 'bond' ? 'Cantidad de títulos' : t === 'debt' ? 'Saldo adeudado hoy' : hold ? 'Participaciones' : 'Saldo';
+  const qtyLabel = t === 'crypto' ? 'Cantidad (por ejemplo, 0,00555987 BTC)' : t === 'bond' ? 'Cantidad de títulos' : t === 'debt' ? 'Saldo adeudado hoy' : hold ? 'Participaciones' : 'Saldo';
   const priceLabel = t === 'property' ? 'Valor actual estimado' : t === 'bond' ? 'Precio actual por título' : 'Precio actual por participación';
   const trmField = copOn() && cur !== 'COP' && t !== 'debt';
   m.innerHTML = `<form class="sheet-in" id="asForm" autocomplete="off" novalidate>
@@ -880,11 +930,11 @@ function renderAssetForm() {
       ${t === 'vault' ? `<div class="two"><div class="field"><label>Tasa (% E.A.)</label><input class="inp" name="rate_pct" inputmode="decimal" placeholder="11,5"></div><div class="field"><label>Plazo (días)</label><input class="inp" name="term_days" inputmode="numeric" placeholder="90"></div></div>
         <div class="two"><div class="field"><label>Fecha de apertura</label><input class="inp" type="date" name="opened_on" max="${S.data.today}"></div><div class="field"><label>Vencimiento (opcional)</label><input class="inp" type="date" name="matures_on"></div></div>
         <label class="check"><input type="checkbox" name="auto_renew"> Se autorrenueva</label>` : ''}
-      ${t === 'stock' || t === 'fund' || t === 'other' ? `<div class="two"><div class="field"><label>Símbolo en bolsa (opcional)</label><input class="inp" name="symbol" maxlength="12" placeholder="NVDA" style="text-transform:uppercase"></div>
+      ${t === 'stock' || t === 'crypto' || t === 'fund' || t === 'other' ? `<div class="two"><div class="field"><label>${t === 'crypto' ? 'Símbolo (ej.: BTC-USD, ETH-USD)' : 'Símbolo en bolsa (opcional)'}</label><input class="inp" name="symbol" maxlength="12" placeholder="${t === 'crypto' ? 'BTC-USD' : 'NVDA'}" style="text-transform:uppercase"></div>
         <div class="field"><label>Precio</label><select class="inp" name="quote_mode"><option value="live" ${AF.quote_mode === 'live' ? 'selected' : ''}>Automático (si cotiza)</option><option value="manual" ${AF.quote_mode === 'manual' ? 'selected' : ''}>Manual</option></select></div></div>
         <div class="field" id="manualPrice" ${AF.quote_mode === 'live' ? 'hidden' : ''}><label>${priceLabel}</label><input class="inp" name="price" inputmode="decimal" placeholder="0,00"><div class="hint">Lo actualizas tú cuando quieras; queda con fecha.</div></div>
         <div class="hint">Con precio automático verifico que exista una cotización pública fiable; si no, te lo digo y puedes usar precio manual.</div>` : ''}
-      ${hold && DETAIL_DEFS[t] && t !== 'stock' ? detailInputs(t, {}) : ''}
+      ${hold && DETAIL_DEFS[t] && t !== 'stock' && t !== 'crypto' ? detailInputs(t, {}) : ''}
       ${t === 'debt' ? detailInputs('debt', {}) : ''}
       ${t === 'property' || t === 'bond' ? `<div class="two"><div class="field"><label>${priceLabel} (${cur})</label><input class="inp" name="price" inputmode="decimal" placeholder="0"></div><div class="field"><label>Fecha de la valoración</label><input class="inp" type="date" name="price_date" max="${S.data.today}" value="${S.data.today}"></div></div>` : ''}
       <div class="sub">${t === 'property' ? 'Compra' : t === 'debt' ? 'Saldo adeudado' : hold ? 'Posición actual (opcional)' : 'Saldo inicial (opcional)'}</div>
@@ -907,9 +957,9 @@ function renderAssetForm() {
     const body = { name: g('name'), kind: hold ? 'holding' : t, currency: g('currency'), account_id: g('account_id') || undefined, account_name: g('account_name'), notes: '' };
     if (hold) body.subtype = t;
     if (t === 'vault') body.vault = { rate_pct: nums.rate_pct || null, term_days: g('term_days') || null, auto_renew: f.get('auto_renew') === 'on', opened_on: g('opened_on') || null, matures_on: g('matures_on') || null };
-    if (t === 'stock' || t === 'fund' || t === 'other') { body.symbol = g('symbol'); body.quote_mode = g('quote_mode'); body.price = nums.price; }
+    if (t === 'stock' || t === 'crypto' || t === 'fund' || t === 'other') { body.symbol = g('symbol'); body.quote_mode = g('quote_mode'); body.price = nums.price; }
     if (t === 'property' || t === 'bond') { body.quote_mode = 'manual'; body.price = nums.price; body.price_date = g('price_date') || undefined; if (!nums.price) return err('Indica ' + (t === 'property' ? 'el valor actual estimado' : 'el precio actual por título') + ': sin valoración el activo no suma al patrimonio.'); }
-    if (DETAIL_DEFS[t] && t !== 'stock') { const r = readDetail(form, t); if (r.error) return err(r.error); body.detail = r.detail; }
+    if (DETAIL_DEFS[t] && t !== 'stock' && t !== 'crypto') { const r = readDetail(form, t); if (r.error) return err(r.error); body.detail = r.detail; }
     if (nums.op_quantity) body.opening = { quantity: nums.op_quantity, cost: hold ? nums.op_cost : '', date: g('op_date') || S.data.today, trm: nums.op_trm || null };
     $('#asSubmit').disabled = true; $('#asSubmit').textContent = 'Verificando…';
     try {
@@ -980,11 +1030,12 @@ function openPassword() {
 
 // ---------- eventos globales ----------
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-tab],[data-cur],[data-open-asset],[data-act],[data-close],[data-range],[data-mvfilter],[data-mvview],[data-edit-mv],[data-void-mv],#btnRefresh,#btnTheme,#btnStatus,#btnAccount,#retryLoad,.brand');
+  const t = e.target.closest('[data-plat],[data-tab],[data-cur],[data-open-asset],[data-act],[data-close],[data-range],[data-mvfilter],[data-mvview],[data-edit-mv],[data-void-mv],#btnRefresh,#btnTheme,#btnStatus,#btnAccount,#retryLoad,.brand');
   const inPop = e.target.closest('#popover, #menu');
   if (!inPop && !t?.matches('#btnStatus, #btnAccount')) hidePopovers();
   if (!t) return;
   if (t.matches('.brand')) { e.preventDefault(); go('resumen'); }
+  else if (t.dataset.plat !== undefined) { S.plat = t.dataset.plat; if (t.dataset.tab) go(t.dataset.tab); else render('update'); }
   else if (t.dataset.tab) { go(t.dataset.tab); if (t.dataset.focus === 'vaults') requestAnimationFrame(() => $('#sec-vaults')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }
   else if (t.dataset.cur) { if (S.cur === t.dataset.cur) return; S.cur = t.dataset.cur; lsSet('pat.cur', S.cur); api('PUT', '/api/settings/display-currency', { currency: S.cur }).catch(() => {}); updateChrome(); render('update'); }
   else if (t.dataset.openAsset) openAsset(t.dataset.openAsset);
