@@ -16,10 +16,12 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e
 const rel = (f) => path.relative(pub, f).replaceAll('\\', '/');
 
 // (a) archivos esperados y vendor
-const must = ['index.html', 'app.css', 'app.js', 'theme.js', 'mock-auth.js', 'ui/format.js', 'ui/icons.js', 'ui/motion.js', 'ui/charts.js', 'ui/auth.js',
-  'vendor/gsap.min.js', 'vendor/fonts/geist-latin-wght-normal.woff2', 'vendor/fonts/instrument-serif-latin-400-normal.woff2', 'vendor/fonts/instrument-serif-latin-400-italic.woff2'];
+const must = ['index.html', 'app.css', 'app.js', 'theme.js', 'mock-auth.js', 'ui/format.js', 'ui/icons.js', 'ui/motion.js', 'ui/charts.js', 'ui/auth.js', 'ui/wealth.js', 'ui/celebrate.js', 'ui/journey.js',
+  'vendor/gsap.min.js', 'vendor/ScrollTrigger.min.js', 'vendor/fonts/geist-latin-wght-normal.woff2', 'vendor/fonts/instrument-serif-latin-400-normal.woff2', 'vendor/fonts/instrument-serif-latin-400-italic.woff2'];
 for (const f of must) ok(fs.existsSync(path.join(pub, f)) && fs.statSync(path.join(pub, f)).size > 100, `existe public/${f}`);
 ok(/GSAP\s+3\./.test(read('vendor/gsap.min.js').slice(0, 300)), 'vendor/gsap.min.js es GSAP 3.x local');
+ok(/ScrollTrigger\s+3\./.test(read('vendor/ScrollTrigger.min.js').slice(0, 300)), 'vendor/ScrollTrigger.min.js es ScrollTrigger 3.x local');
+ok(/reduced\(\)/.test(read('ui/celebrate.js')) && /reduced\(\)/.test(read('ui/journey.js')), 'la celebración y la página Journey respetan prefers-reduced-motion');
 
 const all = walk(pub).map(rel);
 const own = all.filter((f) => !f.startsWith('vendor/') && /\.(html|css|js|mjs)$/.test(f));

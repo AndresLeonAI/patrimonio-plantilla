@@ -1,8 +1,8 @@
 // Service worker: solo guarda la CARCASA de la app (HTML, CSS, JS, fuentes, iconos) para que abra al instante y sin conexión.
 // Nunca toca /api/* (datos, sesión, precios): esas peticiones van siempre a la red, así los números son siempre los reales.
-const CACHE = 'patrimonio-shell-v2';
-const SHELL = ['/', '/app.css', '/app.js', '/theme.js', '/pwa.js', '/ui/auth.js', '/ui/charts.js', '/ui/format.js', '/ui/icons.js', '/ui/motion.js',
-  '/vendor/gsap.min.js', '/vendor/fonts/geist-latin-wght-normal.woff2', '/vendor/fonts/instrument-serif-latin-400-normal.woff2',
+const CACHE = 'patrimonio-shell-v3';
+const SHELL = ['/', '/app.css', '/app.js', '/theme.js', '/pwa.js', '/ui/auth.js', '/ui/charts.js', '/ui/format.js', '/ui/icons.js', '/ui/motion.js', '/ui/wealth.js', '/ui/celebrate.js', '/ui/journey.js',
+  '/vendor/gsap.min.js', '/vendor/ScrollTrigger.min.js', '/vendor/fonts/geist-latin-wght-normal.woff2', '/vendor/fonts/instrument-serif-latin-400-normal.woff2',
   '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

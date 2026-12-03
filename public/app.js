@@ -4,13 +4,16 @@ import { ICON, MV_ICON } from './ui/icons.js';
 import { gsap, reduced, reveal, animateCounts, forgetCounts, slideIndicator, sheetIn, sheetOut, toastIn, spin, pulse, initMagnets, initAurora, growBars } from './ui/motion.js';
 import { lineChart, sparkline, donut } from './ui/charts.js';
 import { createGate, getSession, logout, changePassword } from './ui/auth.js';
+import { journeyMini, journeyPage, postJourney, teardownJourney } from './ui/journey.js';
+import { celebrateLevel, celebrateAchievement } from './ui/celebrate.js';
+import { badge } from './ui/wealth.js';
 
 // ---------- estado ----------
 const S = {
   data: null, tab: lsGet('pat.tab') || 'resumen', cur: lsGet('pat.cur') || null, range: 'todo', mvFilter: 'todos', mvView: 'movimientos', plat: '',
   refreshing: false, loadError: null, auth: { mode: 'local', email: null }, gated: false, pxRange: lsGet('pat.px') || '3M', timer: null,
 };
-const TABS = [['resumen', 'Resumen', ICON.home], ['activos', 'Activos', ICON.layers], ['movimientos', 'Movimientos', ICON.list]];
+const TABS = [['resumen', 'Resumen', ICON.home], ['activos', 'Activos', ICON.layers], ['journey', 'Journey', ICON.journey], ['movimientos', 'Movimientos', ICON.list]];
 const TRM = () => Number(S.data.fx.usd_cop_rate ?? S.data.fx.usd_cop.rate); // tasa de valoración: dólar en vivo si es reciente, si no la TRM oficial
 const FMT = {
   cop: (n) => N0.format(Math.round(n)), usd: (n) => N2.format(n), copS: (n) => cop(n), copP: (n) => cop(n, true), usdS: (n) => usd(n), usdP: (n) => usd(n, true),
@@ -82,6 +85,7 @@ async function load({ quiet = false } = {}) {
     updateChrome();
     if (dialogOpen()) return;
     render(firstLoad ? 'first' : quiet ? 'update' : 'nav');
+    setTimeout(checkUnlocks, firstLoad ? 1400 : 400);
   } catch (e) {
     if (S.gated) return;
     S.loadError = e.message; updateChrome();
@@ -121,6 +125,49 @@ function start() {
   });
   for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, () => { S.lastActive = Date.now(); }, { passive: true });
   setInterval(() => { if (!S.gated && S.data && !document.hidden && Date.now() - (S.lastActive || Date.now()) > IDLE_LOCK_MS) doLogout(); }, 60_000);
+}
+
+
+// ---------- Journey: celebraciones de niveles y logros ----------
+const levelStory = (j, L) => {
+  const nx = j.levels.find((x) => x.n === L.n + 1) || null, prev = j.levels.find((x) => x.n === L.n - 1);
+  const nw = j.net_worth_usd;
+  return { nw: Math.max(nw, L.threshold), prevThreshold: prev ? prev.threshold : 0, next: nx, distance: nx ? Math.max(0, nx.threshold - nw) : 0, progress: nx ? Math.max(0, Math.min(1, (nw - L.threshold) / (nx.threshold - L.threshold))) : 1 };
+};
+let celeRunning = false;
+async function checkUnlocks() {
+  const j = S.data?.journey;
+  if (!j || S.gated || celeRunning || document.hidden || dialogOpen()) return;
+  let seen = null;
+  try { seen = JSON.parse(lsGet('pat.seen') || 'null'); } catch { seen = null; }
+  const lvUn = j.levels.filter((l) => l.unlocked_at), achUn = j.achievements.filter((a) => a.unlocked);
+  let toCelebrate = [], toToast = [];
+  if (!seen || !Array.isArray(seen.l)) {
+    // primera vez en este dispositivo: solo se celebra el nivel más alto si es reciente (≤ 14 días); lo demás se da por visto
+    const top = lvUn.at(-1);
+    if (top && (Date.now() - Date.parse(top.unlocked_at + 'T12:00:00Z')) / 86400000 <= 14) toCelebrate = [top];
+    seen = { l: lvUn.map((l) => l.id), a: achUn.map((a) => a.id) };
+  } else {
+    toCelebrate = lvUn.filter((l) => !seen.l.includes(l.id));
+    toToast = achUn.filter((a) => !seen.a.includes(a.id));
+    seen = { l: [...new Set([...seen.l, ...lvUn.map((l) => l.id)])], a: [...new Set([...seen.a, ...achUn.map((a) => a.id)])] };
+  }
+  lsSet('pat.seen', JSON.stringify(seen));
+  // si se confirmaron varios niveles a la vez, la escena es la del más alto y los demás se nombran
+  const also = toCelebrate.slice(0, -1).map((l) => l.name);
+  if (also.length) toCelebrate = toCelebrate.slice(-1);
+  if (!toCelebrate.length && !toToast.length) return;
+  celeRunning = true;
+  try {
+    for (const L of toCelebrate) await celebrateLevel(L, { ...levelStory(j, L), also });
+    for (const a of toToast) celebrateAchievement(a, badge(a, { size: 40 }), $('#toasts'));
+  } finally { celeRunning = false; }
+}
+async function replayLevel(n) {
+  const j = S.data?.journey, L = j?.levels.find((x) => x.n === n);
+  if (!L || celeRunning) return;
+  celeRunning = true;
+  try { await celebrateLevel(L, levelStory(j, L)); } finally { celeRunning = false; }
 }
 
 // ---------- marco: barra superior, dock, estado ----------
@@ -212,10 +259,11 @@ let charts = [];
 function render(mode = 'update') {
   if (!S.data || S.gated) return;
   const app = $('#app'), y = window.scrollY;
-  charts.forEach((c) => c.destroy()); charts = [];
+  charts.forEach((c) => c.destroy()); charts = []; teardownJourney();
   if (mode !== 'update') forgetCounts();
-  app.innerHTML = `<div id="page-${S.tab}">${{ resumen: pageResumen, activos: pageActivos, movimientos: pageMovimientos }[S.tab]()}</div>`;
+  app.innerHTML = `<div id="page-${S.tab}">${{ resumen: pageResumen, activos: pageActivos, journey: pageJourney, movimientos: pageMovimientos }[S.tab]()}</div>`;
   if (S.tab === 'resumen' && S.data.assets.length) postResumen(mode);
+  if (S.tab === 'journey') postJourney(app, S.data.journey, { animate: mode !== 'update', charts });
   animateCounts(app, FMT, { first: mode !== 'update' });
   loadSparks(app);
   if (mode === 'update') window.scrollTo(0, y); else { reveal(app); growBars(app); }
@@ -269,6 +317,7 @@ function pageResumen() {
       <div class="kpi"><div class="k">Variación de hoy</div><div class="v ${hasLive ? gcls(dayc) : ''}">${hasLive ? cnt('k3', dayc, { plus: true }) : '—'}</div><div class="s">${hasLive ? `${pctf(t.day_change_pct == null ? null : Number(t.day_change_pct))} en el mercado` : 'Sin precio en vivo'}</div></div>
     </div>
   </section>
+  ${d.journey ? journeyMini(d.journey) : ''}
   ${platformCards()}
   <div class="grid">
     ${liquidityCard()}
@@ -277,6 +326,10 @@ function pageResumen() {
     <section class="card reveal span-12"><h2>Próximos vencimientos</h2>${maturityList()}</section>
   </div>
   <p class="foot reveal">Datos guardados de forma privada. Precios: Yahoo Finance (${esc(statusInfo().text.toLowerCase())}). TRM: ${esc(fx.source || '')}${fx.fetched_at ? ` · consultada ${stamp(fx.fetched_at)}` : ''}. ${d.snapshots.length ? `Seguimiento desde el ${when(d.snapshots[0].date)}. ` : ''}Las bóvedas se valoran a 1 USDC = 1 USD.</p>`;
+}
+function pageJourney() {
+  if (!S.data.journey) return '<section class="card"><p class="empty">Esta sección se activa con la próxima actualización de datos.</p></section>';
+  return journeyPage(S.data.journey);
 }
 function postResumen(mode) {
   const d = S.data, a = d.allocation;
@@ -365,7 +418,7 @@ function maturityList() {
   return rewardsSummary(m) + items + undated || '<p class="empty">No hay bóvedas registradas.</p>';
 }
 
-/** «Tus plataformas»: cuánto dinero hay en cada una (Littio, ARQ…) y de qué está hecho, en vivo. */
+/** «Tus plataformas»: cuánto dinero hay en cada plataforma y de qué está hecho, en vivo. */
 function platformCards() {
   const d = S.data, total = Number(d.totals.assets_usd ?? d.totals.value_usd) || 0, by = new Map();
   for (const a of d.assets) {
@@ -1030,7 +1083,7 @@ function openPassword() {
 
 // ---------- eventos globales ----------
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-plat],[data-tab],[data-cur],[data-open-asset],[data-act],[data-close],[data-range],[data-mvfilter],[data-mvview],[data-edit-mv],[data-void-mv],#btnRefresh,#btnTheme,#btnStatus,#btnAccount,#retryLoad,.brand');
+  const t = e.target.closest('[data-plat],[data-tab],[data-cur],[data-open-asset],[data-act],[data-celebrate],[data-close],[data-range],[data-mvfilter],[data-mvview],[data-edit-mv],[data-void-mv],#btnRefresh,#btnTheme,#btnStatus,#btnAccount,#retryLoad,.brand');
   const inPop = e.target.closest('#popover, #menu');
   if (!inPop && !t?.matches('#btnStatus, #btnAccount')) hidePopovers();
   if (!t) return;
@@ -1038,6 +1091,7 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.plat !== undefined) { S.plat = t.dataset.plat; if (t.dataset.tab) go(t.dataset.tab); else render('update'); }
   else if (t.dataset.tab) { go(t.dataset.tab); if (t.dataset.focus === 'vaults') requestAnimationFrame(() => $('#sec-vaults')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }
   else if (t.dataset.cur) { if (S.cur === t.dataset.cur) return; S.cur = t.dataset.cur; lsSet('pat.cur', S.cur); api('PUT', '/api/settings/display-currency', { currency: S.cur }).catch(() => {}); updateChrome(); render('update'); }
+  else if (t.dataset.celebrate) replayLevel(Number(t.dataset.celebrate));
   else if (t.dataset.openAsset) openAsset(t.dataset.openAsset);
   else if (t.dataset.act === 'new-mv') { const dr = $('#drawer'); if (dr.open) dr.close(); openMovement({ asset: t.dataset.asset }); }
   else if (t.dataset.act === 'new-asset') openAssetForm({});

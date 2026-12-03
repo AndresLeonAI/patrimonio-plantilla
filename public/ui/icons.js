@@ -9,6 +9,7 @@ export const ICON = {
   x: s('<path d="M6 6l12 12M18 6 6 18"/>', 'stroke-width="2"'),
   up: '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 2l5 8H1z"/></svg>',
   down: '<svg viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M6 10 1 2h10z"/></svg>',
+  journey: s('<path d="M3 20h5v-5h5v-5h5V5h3"/>'),
   home: s('<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>'),
   layers: s('<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'),
   list: s('<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>', 'stroke-width="2"'),

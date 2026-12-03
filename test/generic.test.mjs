@@ -173,9 +173,9 @@ test('Criptoactivo: cotiza 24/7 (mercado siempre abierto), se agrupa como «Crip
   assert.deepEqual(v.allocation.map((g) => g.label), ['Criptoactivos']);
   assert.equal(Number(v.assets[0].value_usd).toFixed(2), (0.00555987 * 54000).toFixed(2));
   await assert.rejects(() => svc.patchAsset(x.id, { subtype: 'nada' }), /inválido/);
-  svc.renameAccount(v.assets[0].account_id, 'Littio');
-  assert.equal(svc.view().assets[0].account, 'Littio');
-  assert.throws(() => svc.renameAccount('NO_EXISTE', 'Littio'), /no existe/);
+  svc.renameAccount(v.assets[0].account_id, 'Plataforma Z');
+  assert.equal(svc.view().assets[0].account, 'Plataforma Z');
+  assert.throws(() => svc.renameAccount('NO_EXISTE', 'Plataforma Z'), /no existe/);
 });
 
 test('Retirar un activo que no era del dueño: exige anular sus movimientos, no cuenta y deja rastro', async () => {
